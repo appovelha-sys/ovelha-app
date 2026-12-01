@@ -9,6 +9,8 @@ create table if not exists public.profiles (
 alter table public.profiles enable row level security;
 create policy "Usuário vê só o próprio perfil" on public.profiles
   for all using (auth.uid() = id);
+create policy "Admin ve todos os perfis" on public.profiles
+  for select using (auth.jwt() ->> 'email' = 'appovelha@gmail.com');
 
 -- Trigger: cria perfil automaticamente ao criar usuário
 create or replace function public.handle_new_user()
@@ -44,7 +46,7 @@ alter table public.brain_entries enable row level security;
 create policy "Leitura pública dos versículos" on public.brain_entries
   for select using (true);
 create policy "Apenas admin escreve versículos" on public.brain_entries
-  for all using (auth.jwt() ->> 'email' = 'sarahstefhani1999@gmail.com');
+  for all using (auth.jwt() ->> 'email' = 'appovelha@gmail.com');
 
 -- Assuntos dos versículos
 create table if not exists public.brain_subjects (
@@ -59,7 +61,7 @@ alter table public.brain_subjects enable row level security;
 create policy "Leitura pública dos assuntos" on public.brain_subjects
   for select using (true);
 create policy "Apenas admin escreve assuntos" on public.brain_subjects
-  for all using (auth.jwt() ->> 'email' = 'sarahstefhani1999@gmail.com');
+  for all using (auth.jwt() ->> 'email' = 'appovelha@gmail.com');
 
 -- Pilares do cérebro (Identidade, Personalidade, Comunicação)
 create table if not exists public.brain_pillars (
@@ -73,7 +75,7 @@ alter table public.brain_pillars enable row level security;
 create policy "Leitura pública dos pilares" on public.brain_pillars
   for select using (true);
 create policy "Apenas admin escreve pilares" on public.brain_pillars
-  for all using (auth.jwt() ->> 'email' = 'sarahstefhani1999@gmail.com');
+  for all using (auth.jwt() ->> 'email' = 'appovelha@gmail.com');
 
 -- Histórico de conversas dos usuários
 create table if not exists public.conversations (
@@ -87,3 +89,5 @@ create table if not exists public.conversations (
 alter table public.conversations enable row level security;
 create policy "Usuário vê só suas conversas" on public.conversations
   for all using (auth.uid() = user_id);
+create policy "Admin ve todas as conversas" on public.conversations
+  for select using (auth.jwt() ->> 'email' = 'appovelha@gmail.com');
