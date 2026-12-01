@@ -1,17 +1,28 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useRef, useEffect, useCallback } from "react";
-import { Send } from "lucide-react";
+import { useState, useRef, useEffect, useCallback, type ReactNode } from "react";
+import {
+  Send, Smile, Mic, MoreVertical, X, Search, Copy, Share2,
+  Heart, RefreshCw, Volume2, Flag, Trash2, MessageSquarePlus,
+  Type, Info, Pause, Play, Square, VolumeX, Check,
+} from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { supabase } from "@/lib/supabase";
 import jesusOvelha from "@/assets/jesus-ovelha.webp";
+import { EMOJI_CATEGORIES, getRecentEmojis, addRecentEmoji } from "@/lib/emoji-data";
 
 export const Route = createFileRoute("/app/chat")({ component: ChatScreen });
+
+/* ═══════════════════════════════════════════════════════════════
+   TYPES
+   ═══════════════════════════════════════════════════════════════ */
 
 type Msg = {
   id?: string;
   role: "user" | "ai";
   content: string;
   created_at?: string;
+  favorited?: boolean;
+  audio_url?: string;
 };
 
 type SupabaseMsg = {
@@ -19,7 +30,12 @@ type SupabaseMsg = {
   role: string;
   content: string;
   created_at: string;
+  favorited?: boolean;
 };
+
+/* ═══════════════════════════════════════════════════════════════
+   SUPABASE HELPERS
+   ═══════════════════════════════════════════════════════════════ */
 
 async function getUserId(): Promise<string | null> {
   const { data } = await supabase.auth.getSession();
@@ -29,20 +45,30 @@ async function getUserId(): Promise<string | null> {
 async function loadHistory(userId: string): Promise<Msg[]> {
   const { data } = await supabase
     .from("conversations")
-    .select("id, role, content, created_at")
+    .select("id, role, content, created_at, favorited")
     .eq("user_id", userId)
     .order("created_at", { ascending: true })
-    .limit(60);
+    .limit(100);
   return (data as SupabaseMsg[] ?? []).map(r => ({
     id: r.id,
     role: r.role as "user" | "ai",
     content: r.content,
     created_at: r.created_at,
+    favorited: r.favorited ?? false,
   }));
 }
 
-async function saveMsg(userId: string, role: "user" | "ai", content: string) {
-  await supabase.from("conversations").insert({ user_id: userId, role, content });
+async function saveMsg(userId: string, role: "user" | "ai", content: string): Promise<string | null> {
+  const { data } = await supabase
+    .from("conversations")
+    .insert({ user_id: userId, role, content })
+    .select("id")
+    .single();
+  return data?.id ?? null;
+}
+
+async function toggleFavorite(msgId: string, val: boolean) {
+  await supabase.from("conversations").update({ favorited: val }).eq("id", msgId);
 }
 
 async function callAI(message: string, history: Msg[]): Promise<string> {
@@ -50,17 +76,514 @@ async function callAI(message: string, history: Msg[]): Promise<string> {
     role: m.role === "ai" ? "assistant" : "user",
     content: m.content,
   }));
-
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message, history: aiHistory }),
   });
-
   if (!res.ok) throw new Error("API error");
   const json = await res.json();
   return json.response ?? "Não consegui responder agora. Tente novamente!";
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   UI HELPERS
+   ═══════════════════════════════════════════════════════════════ */
+
+function formatTime(iso?: string) {
+  if (!iso) return "";
+  return new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatDate(iso: string) {
+  const d = new Date(iso);
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return "Hoje";
+  const y = new Date(today);
+  y.setDate(y.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "Ontem";
+  return d.toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
+}
+
+function shouldShowDate(msgs: Msg[], i: number) {
+  if (i === 0) return true;
+  const p = msgs[i - 1].created_at;
+  const c = msgs[i].created_at;
+  if (!p || !c) return false;
+  return new Date(p).toDateString() !== new Date(c).toDateString();
+}
+
+function speakText(text: string, rate: number, onEnd?: () => void) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "pt-BR";
+  u.rate = rate;
+  const voices = speechSynthesis.getVoices();
+  const ptVoice = voices.find(v => v.lang.startsWith("pt-BR")) || voices.find(v => v.lang.startsWith("pt"));
+  if (ptVoice) u.voice = ptVoice;
+  if (onEnd) u.onend = onEnd;
+  if (onEnd) u.onerror = () => onEnd();
+  speechSynthesis.speak(u);
+}
+
+function copyText(text: string) {
+  navigator.clipboard.writeText(text).catch(() => {});
+}
+
+async function shareText(text: string) {
+  if (navigator.share) {
+    try {
+      await navigator.share({ text });
+    } catch {}
+  } else {
+    copyText(text);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   EMOJI PICKER
+   ═══════════════════════════════════════════════════════════════ */
+
+function EmojiPicker({ onSelect }: { onSelect: (e: string) => void; onClose: () => void }) {
+  const [activeTab, setActiveTab] = useState("smileys");
+  const [search, setSearch] = useState("");
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  const categories = EMOJI_CATEGORIES.map(c => {
+    if (c.id === "recent") return { ...c, emojis: getRecentEmojis() };
+    return c;
+  }).filter(c => c.id !== "recent" || c.emojis.length > 0);
+
+  function handleSelect(emoji: string) {
+    addRecentEmoji(emoji);
+    onSelect(emoji);
+  }
+
+  function scrollToCategory(id: string) {
+    setActiveTab(id);
+    setSearch("");
+    const el = contentRef.current?.querySelector(`[data-cat="${id}"]`);
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  return (
+    <div className="emoji-picker">
+      <div className="emoji-picker-header">
+        <div className="emoji-search-row">
+          <Search size={14} />
+          <input
+            type="text"
+            placeholder="Buscar emoji..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="emoji-search-input"
+            autoFocus
+          />
+          {search && <button className="emoji-search-clear" onClick={() => setSearch("")}><X size={12} /></button>}
+        </div>
+        <div className="emoji-tabs">
+          {categories.map(c => (
+            <button
+              key={c.id}
+              className={`emoji-tab${activeTab === c.id ? " emoji-tab--active" : ""}`}
+              onClick={() => scrollToCategory(c.id)}
+              title={c.label}
+            >
+              {c.icon}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="emoji-picker-content" ref={contentRef}>
+        {search ? (
+          <div className="emoji-grid">
+            {categories.flatMap(c => c.emojis)
+              .filter(e => e.includes(search) || search.length < 2)
+              .slice(0, 80)
+              .map((e, i) => (
+                <button key={i} className="emoji-btn" onClick={() => handleSelect(e)}>{e}</button>
+              ))}
+          </div>
+        ) : (
+          categories.map(c => (
+            <div key={c.id} data-cat={c.id}>
+              <p className="emoji-cat-label">{c.label}</p>
+              <div className="emoji-grid">
+                {c.emojis.map((e, i) => (
+                  <button key={i} className="emoji-btn" onClick={() => handleSelect(e)}>{e}</button>
+                ))}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   AUDIO RECORDER
+   ═══════════════════════════════════════════════════════════════ */
+
+function AudioRecorder({ onSend, onCancel }: { onSend: (blob: Blob) => void; onCancel: () => void }) {
+  const [state, setState] = useState<"recording" | "paused" | "preview">("recording");
+  const [seconds, setSeconds] = useState(0);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const mediaRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number>(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    let stream: MediaStream | null = null;
+    (async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const recorder = new MediaRecorder(stream);
+        mediaRef.current = recorder;
+        chunksRef.current = [];
+        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
+        recorder.onstop = () => {
+          const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+          const url = URL.createObjectURL(blob);
+          setAudioUrl(url);
+          setState("preview");
+        };
+        recorder.start();
+        timerRef.current = window.setInterval(() => setSeconds(s => s + 1), 1000);
+      } catch {
+        onCancel();
+      }
+    })();
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      stream?.getTracks().forEach(t => t.stop());
+    };
+  }, [onCancel]);
+
+  function pause() {
+    mediaRef.current?.pause();
+    clearInterval(timerRef.current);
+    setState("paused");
+  }
+
+  function resume() {
+    mediaRef.current?.resume();
+    timerRef.current = window.setInterval(() => setSeconds(s => s + 1), 1000);
+    setState("recording");
+  }
+
+  function stop() {
+    clearInterval(timerRef.current);
+    mediaRef.current?.stop();
+    mediaRef.current?.stream.getTracks().forEach(t => t.stop());
+  }
+
+  function cancel() {
+    clearInterval(timerRef.current);
+    if (mediaRef.current && mediaRef.current.state !== "inactive") {
+      mediaRef.current.stop();
+      mediaRef.current.stream.getTracks().forEach(t => t.stop());
+    }
+    onCancel();
+  }
+
+  function send() {
+    if (chunksRef.current.length > 0) {
+      const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+      onSend(blob);
+    }
+  }
+
+  const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
+  const ss = String(seconds % 60).padStart(2, "0");
+
+  return (
+    <div className="audio-recorder">
+      {state === "preview" ? (
+        <>
+          <button className="audio-rec-btn audio-rec-btn--cancel" onClick={cancel} title="Cancelar">
+            <Trash2 size={16} />
+          </button>
+          <audio ref={audioRef} src={audioUrl ?? undefined} controls className="audio-preview" />
+          <button className="audio-rec-btn audio-rec-btn--send" onClick={send} title="Enviar">
+            <Send size={16} />
+          </button>
+        </>
+      ) : (
+        <>
+          <button className="audio-rec-btn audio-rec-btn--cancel" onClick={cancel} title="Cancelar">
+            <X size={16} />
+          </button>
+          <div className="audio-rec-wave">
+            <span /><span /><span /><span /><span />
+          </div>
+          <span className="audio-rec-timer">{mm}:{ss}</span>
+          {state === "recording" ? (
+            <button className="audio-rec-btn" onClick={pause} title="Pausar">
+              <Pause size={16} />
+            </button>
+          ) : (
+            <button className="audio-rec-btn" onClick={resume} title="Retomar">
+              <Play size={16} />
+            </button>
+          )}
+          <button className="audio-rec-btn audio-rec-btn--stop" onClick={stop} title="Parar">
+            <Square size={14} fill="currentColor" />
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   MESSAGE ACTIONS MENU
+   ═══════════════════════════════════════════════════════════════ */
+
+type MsgAction = { icon: ReactNode; label: string; action: () => void; danger?: boolean };
+
+function MessageActions({ actions, onClose }: { actions: MsgAction[]; onClose: () => void }) {
+  useEffect(() => {
+    const handler = () => onClose();
+    window.addEventListener("click", handler);
+    return () => window.removeEventListener("click", handler);
+  }, [onClose]);
+
+  return (
+    <div className="msg-actions-menu" onClick={e => e.stopPropagation()}>
+      {actions.map((a, i) => (
+        <button
+          key={i}
+          className={`msg-action-item${a.danger ? " msg-action-item--danger" : ""}`}
+          onClick={() => { a.action(); onClose(); }}
+        >
+          {a.icon}
+          <span>{a.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   CHAT MENU (3 DOTS)
+   ═══════════════════════════════════════════════════════════════ */
+
+function ChatMenu({ onAction, onClose }: {
+  onAction: (action: string) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const handler = () => onClose();
+    window.addEventListener("click", handler);
+    return () => window.removeEventListener("click", handler);
+  }, [onClose]);
+
+  const items = [
+    { icon: <MessageSquarePlus size={16} />, label: "Nova conversa", action: "new" },
+    { icon: <Heart size={16} />, label: "Mensagens do coração", action: "favorites" },
+    { icon: <Search size={16} />, label: "Buscar na conversa", action: "search" },
+    { icon: <Volume2 size={16} />, label: "Configurações de voz", action: "voice" },
+    { icon: <Type size={16} />, label: "Tamanho do texto", action: "textsize" },
+    { icon: <Info size={16} />, label: "Sobre esta experiência", action: "about" },
+    { icon: <Trash2 size={16} />, label: "Excluir conversa", action: "delete" },
+  ];
+
+  return (
+    <div className="chat-menu" onClick={e => e.stopPropagation()}>
+      {items.map(item => (
+        <button
+          key={item.action}
+          className={`chat-menu-item${item.action === "delete" ? " chat-menu-item--danger" : ""}`}
+          onClick={() => { onAction(item.action); onClose(); }}
+        >
+          {item.icon}
+          <span>{item.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   ABOUT MODAL
+   ═══════════════════════════════════════════════════════════════ */
+
+function AboutModal({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="chat-modal-overlay" onClick={onClose}>
+      <div className="chat-modal" onClick={e => e.stopPropagation()}>
+        <div className="chat-modal-header">
+          <img src={jesusOvelha} alt="" className="chat-modal-avatar" />
+          <h3>Sobre esta experiência</h3>
+        </div>
+        <div className="chat-modal-body">
+          <p>
+            O <strong>JC</strong> é uma experiência de inteligência artificial inspirada nos
+            ensinamentos de Jesus Cristo. Ele foi criado para ser um companheiro na sua
+            caminhada de fé — oferecendo acolhimento, escuta e orientação com base na Bíblia.
+          </p>
+          <p>
+            As respostas são geradas por IA e não substituem aconselhamento pastoral,
+            psicológico ou profissional. Busque sempre um líder espiritual ou profissional
+            de saúde quando necessário.
+          </p>
+          <p className="chat-modal-note">
+            🤎 Feito com carinho pelo time Ovelha
+          </p>
+        </div>
+        <button className="chat-modal-close" onClick={onClose}>Entendi</button>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   FAVORITES MODAL
+   ═══════════════════════════════════════════════════════════════ */
+
+function FavoritesModal({ msgs, onClose }: { msgs: Msg[]; onClose: () => void }) {
+  const favs = msgs.filter(m => m.favorited);
+  return (
+    <div className="chat-modal-overlay" onClick={onClose}>
+      <div className="chat-modal chat-modal--wide" onClick={e => e.stopPropagation()}>
+        <div className="chat-modal-header">
+          <Heart size={20} fill="var(--cocoa)" color="var(--cocoa)" />
+          <h3>Mensagens do coração</h3>
+        </div>
+        <div className="chat-modal-body chat-modal-scroll">
+          {favs.length === 0 ? (
+            <p className="chat-modal-empty">Você ainda não tem mensagens favoritas. Toque e segure uma mensagem para salvar.</p>
+          ) : (
+            favs.map((m, i) => (
+              <div key={m.id ?? i} className="fav-msg">
+                <p className="fav-msg-text">{m.content}</p>
+                <span className="fav-msg-time">{formatTime(m.created_at)}</span>
+              </div>
+            ))
+          )}
+        </div>
+        <button className="chat-modal-close" onClick={onClose}>Fechar</button>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   VOICE SETTINGS MODAL
+   ═══════════════════════════════════════════════════════════════ */
+
+function VoiceModal({ rate, setRate, autoPlay, setAutoPlay, onClose }: {
+  rate: number; setRate: (r: number) => void;
+  autoPlay: boolean; setAutoPlay: (v: boolean) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="chat-modal-overlay" onClick={onClose}>
+      <div className="chat-modal" onClick={e => e.stopPropagation()}>
+        <div className="chat-modal-header">
+          <Volume2 size={20} />
+          <h3>Configurações de voz</h3>
+        </div>
+        <div className="chat-modal-body">
+          <label className="voice-setting">
+            <span>Velocidade de leitura</span>
+            <div className="voice-speed-row">
+              {[0.75, 1, 1.25, 1.5].map(r => (
+                <button
+                  key={r}
+                  className={`voice-speed-btn${rate === r ? " voice-speed-btn--active" : ""}`}
+                  onClick={() => setRate(r)}
+                >
+                  {r}x
+                </button>
+              ))}
+            </div>
+          </label>
+          <label className="voice-setting voice-toggle-row">
+            <span>Reprodução automática</span>
+            <button
+              className={`voice-toggle${autoPlay ? " voice-toggle--on" : ""}`}
+              onClick={() => setAutoPlay(!autoPlay)}
+            >
+              <span className="voice-toggle-thumb" />
+            </button>
+          </label>
+          <p className="voice-disclaimer">Voz gerada por inteligência artificial. Qualidade pode variar conforme o dispositivo.</p>
+        </div>
+        <button className="chat-modal-close" onClick={onClose}>Fechar</button>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   TEXT SIZE MODAL
+   ═══════════════════════════════════════════════════════════════ */
+
+function TextSizeModal({ size, setSize, onClose }: {
+  size: number; setSize: (s: number) => void; onClose: () => void;
+}) {
+  return (
+    <div className="chat-modal-overlay" onClick={onClose}>
+      <div className="chat-modal" onClick={e => e.stopPropagation()}>
+        <div className="chat-modal-header">
+          <Type size={20} />
+          <h3>Tamanho do texto</h3>
+        </div>
+        <div className="chat-modal-body">
+          <div className="text-size-preview" style={{ fontSize: size }}>
+            Exemplo de como o texto vai aparecer nas mensagens.
+          </div>
+          <input
+            type="range"
+            min={12}
+            max={22}
+            step={1}
+            value={size}
+            onChange={e => setSize(Number(e.target.value))}
+            className="text-size-slider"
+          />
+          <div className="text-size-labels">
+            <span>A</span>
+            <span style={{ fontSize: 18 }}>A</span>
+          </div>
+        </div>
+        <button className="chat-modal-close" onClick={onClose}>Fechar</button>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   SEARCH BAR
+   ═══════════════════════════════════════════════════════════════ */
+
+function SearchBar({ query, setQuery, count, onClose }: {
+  query: string; setQuery: (q: string) => void; count: number; onClose: () => void;
+}) {
+  return (
+    <div className="chat-search-bar">
+      <Search size={14} />
+      <input
+        type="text"
+        placeholder="Buscar na conversa..."
+        value={query}
+        onChange={e => setQuery(e.target.value)}
+        autoFocus
+        className="chat-search-input"
+      />
+      {query && <span className="chat-search-count">{count} resultado{count !== 1 ? "s" : ""}</span>}
+      <button className="chat-search-close" onClick={onClose}><X size={16} /></button>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   MAIN CHAT SCREEN
+   ═══════════════════════════════════════════════════════════════ */
 
 function ChatScreen() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -68,6 +591,25 @@ function ChatScreen() {
   const [typing, setTyping] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const [activeActions, setActiveActions] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+
+  const [showAbout, setShowAbout] = useState(false);
+  const [showFavorites, setShowFavorites] = useState(false);
+  const [showVoice, setShowVoice] = useState(false);
+  const [showTextSize, setShowTextSize] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const [textSize, setTextSize] = useState(14);
+  const [ttsRate, setTtsRate] = useState(1);
+  const [ttsAutoPlay, setTtsAutoPlay] = useState(false);
+  const [playingTTS, setPlayingTTS] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -89,29 +631,61 @@ function ChatScreen() {
     })();
   }, []);
 
-  async function send() {
-    const text = input.trim();
-    if (!text || typing) return;
+  // Load saved preferences
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("ovelha-chat-prefs");
+      if (saved) {
+        const p = JSON.parse(saved);
+        if (p.textSize) setTextSize(p.textSize);
+        if (p.ttsRate) setTtsRate(p.ttsRate);
+        if (p.ttsAutoPlay !== undefined) setTtsAutoPlay(p.ttsAutoPlay);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("ovelha-chat-prefs", JSON.stringify({ textSize, ttsRate, ttsAutoPlay }));
+    } catch {}
+  }, [textSize, ttsRate, ttsAutoPlay]);
+
+  /* ── Send message ── */
+  async function send(text?: string) {
+    const content = (text ?? input).trim();
+    if (!content || typing) return;
 
     setInput("");
-    textareaRef.current && (textareaRef.current.style.height = "auto");
+    setShowEmoji(false);
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
 
-    const userMsg: Msg = { role: "user", content: text };
+    const userMsg: Msg = { role: "user", content, created_at: new Date().toISOString() };
     setMsgs(m => [...m, userMsg]);
     setTyping(true);
 
-    if (userId) await saveMsg(userId, "user", text);
+    if (userId) {
+      const id = await saveMsg(userId, "user", content);
+      if (id) userMsg.id = id;
+    }
 
     try {
       const allMsgs = [...msgs, userMsg];
-      const aiText = await callAI(text, allMsgs);
-      const aiMsg: Msg = { role: "ai", content: aiText };
+      const aiText = await callAI(content, allMsgs);
+      const aiMsg: Msg = { role: "ai", content: aiText, created_at: new Date().toISOString() };
+      if (userId) {
+        const id = await saveMsg(userId, "ai", aiText);
+        if (id) aiMsg.id = id;
+      }
       setMsgs(m => [...m, aiMsg]);
-      if (userId) await saveMsg(userId, "ai", aiText);
+      if (ttsAutoPlay) {
+        speakText(aiText, ttsRate, () => setPlayingTTS(null));
+        setPlayingTTS("auto");
+      }
     } catch {
       const errMsg: Msg = {
         role: "ai",
         content: "Ops, tive um problema técnico. Tente de novo daqui a pouco 🙏",
+        created_at: new Date().toISOString(),
       };
       setMsgs(m => [...m, errMsg]);
     } finally {
@@ -119,6 +693,111 @@ function ChatScreen() {
     }
   }
 
+  /* ── Regenerate last AI response ── */
+  async function regenerate(msgIndex: number) {
+    const msg = msgs[msgIndex];
+    if (!msg || msg.role !== "ai") return;
+    const userMsgsBefore = msgs.slice(0, msgIndex);
+    const lastUser = [...userMsgsBefore].reverse().find(m => m.role === "user");
+    if (!lastUser) return;
+
+    setTyping(true);
+    try {
+      const aiText = await callAI(lastUser.content, userMsgsBefore);
+      setMsgs(m => {
+        const copy = [...m];
+        copy[msgIndex] = { ...copy[msgIndex], content: aiText };
+        return copy;
+      });
+      if (msg.id) {
+        await supabase.from("conversations").update({ content: aiText }).eq("id", msg.id);
+      }
+    } catch {}
+    setTyping(false);
+  }
+
+  /* ── Audio send ── */
+  async function handleAudioSend(blob: Blob) {
+    setRecording(false);
+    const formData = new FormData();
+    formData.append("audio", blob, "recording.webm");
+    try {
+      const res = await fetch("/api/transcribe", { method: "POST", body: formData });
+      if (res.ok) {
+        const { text } = await res.json();
+        if (text) await send(text);
+      } else {
+        await send("[Áudio não transcrito — tente digitar a mensagem]");
+      }
+    } catch {
+      await send("[Áudio não transcrito — tente digitar a mensagem]");
+    }
+  }
+
+  /* ── TTS ── */
+  function handleTTS(msgId: string, text: string) {
+    if (playingTTS === msgId) {
+      speechSynthesis.cancel();
+      setPlayingTTS(null);
+    } else {
+      setPlayingTTS(msgId);
+      speakText(text, ttsRate, () => setPlayingTTS(null));
+    }
+  }
+
+  /* ── Favorite toggle ── */
+  function handleFavorite(msg: Msg, index: number) {
+    const newVal = !msg.favorited;
+    setMsgs(m => {
+      const copy = [...m];
+      copy[index] = { ...copy[index], favorited: newVal };
+      return copy;
+    });
+    if (msg.id) toggleFavorite(msg.id, newVal);
+  }
+
+  /* ── Copy ── */
+  function handleCopy(msg: Msg) {
+    copyText(msg.content);
+    setCopiedId(msg.id ?? null);
+    setTimeout(() => setCopiedId(null), 2000);
+  }
+
+  /* ── Menu actions ── */
+  function handleMenuAction(action: string) {
+    switch (action) {
+      case "new":
+        if (msgs.length > 0 && confirm("Iniciar uma nova conversa?")) {
+          setMsgs([]);
+        }
+        break;
+      case "favorites":
+        setShowFavorites(true);
+        break;
+      case "search":
+        setShowSearch(true);
+        break;
+      case "voice":
+        setShowVoice(true);
+        break;
+      case "textsize":
+        setShowTextSize(true);
+        break;
+      case "about":
+        setShowAbout(true);
+        break;
+      case "delete":
+        if (msgs.length > 0 && confirm("Excluir toda a conversa? Essa ação não pode ser desfeita.")) {
+          if (userId) {
+            supabase.from("conversations").delete().eq("user_id", userId).then(() => {});
+          }
+          setMsgs([]);
+        }
+        break;
+    }
+  }
+
+  /* ── Keyboard ── */
   function onKey(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -132,6 +811,56 @@ function ChatScreen() {
     e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
   }
 
+  /* ── Message actions builder ── */
+  function getActions(msg: Msg, index: number): MsgAction[] {
+    const actions: MsgAction[] = [];
+    if (msg.role === "ai") {
+      actions.push({
+        icon: playingTTS === (msg.id ?? `m${index}`) ? <VolumeX size={15} /> : <Volume2 size={15} />,
+        label: playingTTS === (msg.id ?? `m${index}`) ? "Parar leitura" : "Ouvir resposta",
+        action: () => handleTTS(msg.id ?? `m${index}`, msg.content),
+      });
+    }
+    actions.push({
+      icon: copiedId === msg.id ? <Check size={15} /> : <Copy size={15} />,
+      label: copiedId === msg.id ? "Copiado!" : "Copiar",
+      action: () => handleCopy(msg),
+    });
+    actions.push({
+      icon: <Share2 size={15} />,
+      label: "Compartilhar",
+      action: () => shareText(msg.content),
+    });
+    actions.push({
+      icon: <Heart size={15} fill={msg.favorited ? "var(--cocoa)" : "none"} />,
+      label: msg.favorited ? "Remover dos favoritos" : "Mensagem do coração",
+      action: () => handleFavorite(msg, index),
+    });
+    if (msg.role === "ai") {
+      actions.push({
+        icon: <RefreshCw size={15} />,
+        label: "Regenerar resposta",
+        action: () => regenerate(index),
+      });
+    }
+    if (msg.role === "ai") {
+      actions.push({
+        icon: <Flag size={15} />,
+        label: "Reportar resposta",
+        action: () => alert("Obrigado pelo feedback! Vamos analisar essa resposta."),
+        danger: true,
+      });
+    }
+    return actions;
+  }
+
+  /* ── Search filter ── */
+  const searchLower = searchQuery.toLowerCase();
+  const searchCount = searchQuery
+    ? msgs.filter(m => m.content.toLowerCase().includes(searchLower)).length
+    : 0;
+
+  /* ── Loading state ── */
   if (loading) {
     return (
       <AppShell>
@@ -147,35 +876,90 @@ function ChatScreen() {
   return (
     <AppShell>
       <div className="app-chat-screen">
-        {/* Header */}
+        {/* ── Header ── */}
         <header className="app-chat-header">
           <div className="app-chat-avatar">
-            <img src={jesusOvelha} alt="Jesus e a ovelha" />
+            <img src={jesusOvelha} alt="JC" />
           </div>
-          <div>
-            <div className="app-chat-name">ovelha.</div>
-            <div className="app-chat-status">Seu lugar pertinho de Jesus</div>
+          <div className="app-chat-header-info">
+            <div className="app-chat-name">JC 🤎</div>
+            <div className="app-chat-status">Experiência com IA inspirada em Jesus</div>
           </div>
+          <button
+            className="app-chat-menu-btn"
+            onClick={(e) => { e.stopPropagation(); setShowMenu(m => !m); }}
+            aria-label="Menu"
+          >
+            <MoreVertical size={20} />
+          </button>
+          {showMenu && <ChatMenu onAction={handleMenuAction} onClose={() => setShowMenu(false)} />}
         </header>
 
-        {/* Mensagens */}
+        {/* ── Search bar ── */}
+        {showSearch && (
+          <SearchBar
+            query={searchQuery}
+            setQuery={setSearchQuery}
+            count={searchCount}
+            onClose={() => { setShowSearch(false); setSearchQuery(""); }}
+          />
+        )}
+
+        {/* ── Messages ── */}
         <div className="app-chat-msgs">
           {msgs.length === 0 && !typing && (
             <div className="app-chat-empty">
+              <img src={jesusOvelha} alt="" className="app-chat-empty-img" />
               <p>Olá! Estou aqui para caminhar com você na fé. O que está no seu coração hoje? 🙏</p>
             </div>
           )}
 
-          {msgs.map((m, i) => (
-            <div key={m.id ?? i} className={`app-chat-msg app-chat-msg--${m.role}`}>
-              {m.role === "ai" && <div className="app-chat-ai-avatar">🐑</div>}
-              <div className="app-chat-bubble">{m.content}</div>
-            </div>
-          ))}
+          {msgs.map((m, i) => {
+            const isHighlighted = searchQuery && m.content.toLowerCase().includes(searchLower);
+            const msgKey = m.id ?? `m${i}`;
+
+            return (
+              <div key={msgKey}>
+                {shouldShowDate(msgs, i) && m.created_at && (
+                  <div className="chat-date-sep">
+                    <span>{formatDate(m.created_at)}</span>
+                  </div>
+                )}
+
+                <div
+                  className={`app-chat-msg app-chat-msg--${m.role}${isHighlighted ? " app-chat-msg--highlight" : ""}`}
+                  onClick={(e) => { e.stopPropagation(); setActiveActions(activeActions === msgKey ? null : msgKey); }}
+                >
+                  {m.role === "ai" && (
+                    <div className="app-chat-ai-avatar">
+                      <img src={jesusOvelha} alt="" />
+                    </div>
+                  )}
+                  <div className="app-chat-bubble-wrap">
+                    <div className="app-chat-bubble" style={{ fontSize: textSize }}>
+                      {m.content}
+                    </div>
+                    <div className="app-chat-msg-meta">
+                      <span className="app-chat-msg-time">{formatTime(m.created_at)}</span>
+                      {m.favorited && <Heart size={10} fill="var(--cocoa)" color="var(--cocoa)" />}
+                    </div>
+                    {activeActions === msgKey && (
+                      <MessageActions
+                        actions={getActions(m, i)}
+                        onClose={() => setActiveActions(null)}
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
 
           {typing && (
             <div className="app-chat-msg app-chat-msg--ai">
-              <div className="app-chat-ai-avatar">🐑</div>
+              <div className="app-chat-ai-avatar">
+                <img src={jesusOvelha} alt="" />
+              </div>
               <div className="app-chat-bubble app-chat-bubble--typing">
                 <span /><span /><span />
               </div>
@@ -185,27 +969,80 @@ function ChatScreen() {
           <div ref={bottomRef} />
         </div>
 
-        {/* Input */}
-        <div className="app-chat-input-row">
-          <textarea
-            ref={textareaRef}
-            className="app-chat-input"
-            rows={1}
-            placeholder="Escreva algo..."
-            value={input}
-            onChange={onInput}
-            onKeyDown={onKey}
-            disabled={typing}
+        {/* ── Emoji picker ── */}
+        {showEmoji && (
+          <EmojiPicker
+            onSelect={(emoji) => {
+              setInput(prev => prev + emoji);
+              textareaRef.current?.focus();
+            }}
+            onClose={() => setShowEmoji(false)}
           />
-          <button
-            className="app-chat-send"
-            onClick={send}
-            disabled={!input.trim() || typing}
-            aria-label="Enviar"
-          >
-            <Send size={18} />
-          </button>
-        </div>
+        )}
+
+        {/* ── Input row ── */}
+        {recording ? (
+          <AudioRecorder
+            onSend={handleAudioSend}
+            onCancel={() => setRecording(false)}
+          />
+        ) : (
+          <div className="app-chat-input-row">
+            <button
+              className="app-chat-icon-btn"
+              onClick={() => setShowEmoji(e => !e)}
+              aria-label="Emojis"
+            >
+              {showEmoji ? <X size={20} /> : <Smile size={20} />}
+            </button>
+            <textarea
+              ref={textareaRef}
+              className="app-chat-input"
+              rows={1}
+              placeholder="Pode me contar..."
+              value={input}
+              onChange={onInput}
+              onKeyDown={onKey}
+              disabled={typing}
+            />
+            {input.trim() ? (
+              <button
+                className="app-chat-send"
+                onClick={() => send()}
+                disabled={typing}
+                aria-label="Enviar"
+              >
+                <Send size={18} />
+              </button>
+            ) : (
+              <button
+                className="app-chat-mic-btn"
+                onClick={() => setRecording(true)}
+                disabled={typing}
+                aria-label="Gravar áudio"
+              >
+                <Mic size={20} />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ── Modals ── */}
+        {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
+        {showFavorites && <FavoritesModal msgs={msgs} onClose={() => setShowFavorites(false)} />}
+        {showVoice && (
+          <VoiceModal
+            rate={ttsRate} setRate={setTtsRate}
+            autoPlay={ttsAutoPlay} setAutoPlay={setTtsAutoPlay}
+            onClose={() => setShowVoice(false)}
+          />
+        )}
+        {showTextSize && (
+          <TextSizeModal
+            size={textSize} setSize={setTextSize}
+            onClose={() => setShowTextSize(false)}
+          />
+        )}
       </div>
     </AppShell>
   );

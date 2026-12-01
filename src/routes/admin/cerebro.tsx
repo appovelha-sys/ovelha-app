@@ -44,6 +44,7 @@ function verseMatchesSubject(verse: BibleEntry, subject: Subject): boolean {
   return sKeys.some(s => vKeys.has(s));
 }
 
+/* extractSubjectsFromVerses — reserved for future use
 function extractSubjectsFromVerses(verses: BibleEntry[]): Subject[] {
   const seen = new Map<string, { label: string; count: number }>();
   for (const verse of verses) {
@@ -64,7 +65,7 @@ function extractSubjectsFromVerses(verses: BibleEntry[]): Subject[] {
       tags: [label], synonyms: [], relatedIds: [],
     }))
     .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
-}
+} */
 
 const INITIAL_VERSES: BibleEntry[] = [
   { id:"b1",  ref:"Mateus 3:15",    text:"Permita que assim seja, pois aquele que conhece a vontade do Pai não se coloca acima do caminho que deve cumprir, ainda que possua autoridade sobre ele.", context:"O cumprimento da justiça", tags:"justiça,obediência,humildade", active:true },

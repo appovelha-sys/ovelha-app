@@ -84,6 +84,7 @@ create table if not exists public.conversations (
   role text not null,
   content text not null,
   tokens int,
+  favorited boolean default false,
   created_at timestamptz default now()
 );
 alter table public.conversations enable row level security;
