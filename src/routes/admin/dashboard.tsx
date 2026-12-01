@@ -1,31 +1,26 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Users, TrendingUp, MessageSquare, DollarSign, Brain,
   AlertTriangle, Zap, ChevronDown,
 } from "lucide-react";
 import { AdminShell } from "@/components/admin/AdminShell";
+import { supabase } from "@/lib/supabase";
 
 export const Route = createFileRoute("/admin/dashboard")({ component: Dashboard });
 
-const PERIODS = ["Hoje", "7 dias", "30 dias", "90 dias", "12 meses"];
+const PERIODS: Record<string, number> = {
+  "Hoje": 1, "7 dias": 7, "30 dias": 30, "90 dias": 90, "12 meses": 365,
+};
 
-const CARDS = [
-  { label: "Total de Usuários",         value: "—",   sub: "Aguardando Supabase",  icon: Users,          color: "#6B5744" },
-  { label: "Novos Cadastros",           value: "—",   sub: "no período",           icon: TrendingUp,     color: "#7A6552" },
-  { label: "Usuários Ativos",           value: "—",   sub: "últimos 7 dias",       icon: Users,          color: "#5A7A6A" },
-  { label: "Receita Mensal (MRR)",      value: "—",   sub: "Aguardando Stripe",    icon: DollarSign,     color: "#7A6A3A" },
-  { label: "Conversas Totais",          value: "—",   sub: "no período",           icon: MessageSquare,  color: "#6A5A7A" },
-  { label: "Tokens Consumidos",         value: "—",   sub: "Aguardando integr. IA",icon: Zap,            color: "#7A5A5A" },
-  { label: "Custo de IA",               value: "—",   sub: "no período",           icon: DollarSign,     color: "#7A6552" },
-  { label: "Versão do Cérebro",         value: "0.1", sub: "rascunho",             icon: Brain,          color: "#5A6A7A" },
-];
-
-const ALERTS = [
-  { type: "warn", msg: "Supabase não conectado — dados reais indisponíveis." },
-  { type: "warn", msg: "Integração de IA não configurada — configure em Inteligência Artificial." },
-  { type: "warn", msg: "Nenhum plano de assinatura publicado." },
-];
+type Stats = {
+  totalUsers: number;
+  newUsers: number;
+  activeUsers: number;
+  totalConversations: number;
+  tokens: number;
+  brainPublished: boolean;
+};
 
 function MiniChart({ color }: { color: string }) {
   const pts = [20, 35, 28, 45, 38, 55, 48].map((y, i) => `${i * 16},${60 - y}`).join(" ");
@@ -39,6 +34,62 @@ function MiniChart({ color }: { color: string }) {
 export default function Dashboard() {
   const [period, setPeriod] = useState("30 dias");
   const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [stats, setStats] = useState<Stats>({
+    totalUsers: 0, newUsers: 0, activeUsers: 0,
+    totalConversations: 0, tokens: 0, brainPublished: false,
+  });
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      const days = PERIODS[period] ?? 30;
+      const since = new Date(Date.now() - days * 86400000).toISOString();
+      const since7 = new Date(Date.now() - 7 * 86400000).toISOString();
+
+      const [totalU, newU, convCount, convPeriod, active7, pillars] = await Promise.all([
+        supabase.from("profiles").select("*", { count: "exact", head: true }),
+        supabase.from("profiles").select("*", { count: "exact", head: true }).gte("created_at", since),
+        supabase.from("conversations").select("*", { count: "exact", head: true }).gte("created_at", since),
+        supabase.from("conversations").select("tokens").gte("created_at", since),
+        supabase.from("conversations").select("user_id").gte("created_at", since7),
+        supabase.from("brain_pillars").select("id, published"),
+      ]);
+
+      const tokens = (convPeriod.data ?? []).reduce((s, r) => s + (r.tokens ?? 0), 0);
+      const activeSet = new Set((active7.data ?? []).map(r => r.user_id));
+      const brainPublished = (pillars.data ?? []).some(p => p.published && p.published.trim().length > 0);
+
+      setStats({
+        totalUsers: totalU.count ?? 0,
+        newUsers: newU.count ?? 0,
+        activeUsers: activeSet.size,
+        totalConversations: convCount.count ?? 0,
+        tokens,
+        brainPublished,
+      });
+      setLoading(false);
+    })();
+  }, [period]);
+
+  const v = (n: number) => loading ? "…" : n.toLocaleString("pt-BR");
+
+  const cards = [
+    { label: "Total de Usuários",    value: v(stats.totalUsers),         sub: "cadastrados",            icon: Users,         color: "#6B5744" },
+    { label: "Novos Cadastros",      value: v(stats.newUsers),           sub: `no período (${period})`, icon: TrendingUp,    color: "#7A6552" },
+    { label: "Usuários Ativos",      value: v(stats.activeUsers),        sub: "últimos 7 dias",         icon: Users,         color: "#5A7A6A" },
+    { label: "Receita Mensal (MRR)", value: "—",                         sub: "Aguardando Stripe",      icon: DollarSign,    color: "#7A6A3A" },
+    { label: "Conversas Totais",     value: v(stats.totalConversations), sub: `no período (${period})`, icon: MessageSquare, color: "#6A5A7A" },
+    { label: "Tokens Consumidos",    value: v(stats.tokens),             sub: `no período (${period})`, icon: Zap,           color: "#7A5A5A" },
+    { label: "Custo de IA",          value: "R$ 0,00",                   sub: "Workers AI (grátis)",    icon: DollarSign,    color: "#7A6552" },
+    { label: "Versão do Cérebro",    value: loading ? "…" : (stats.brainPublished ? "1.0" : "0.1"), sub: stats.brainPublished ? "publicado" : "rascunho", icon: Brain, color: "#5A6A7A" },
+  ];
+
+  const alerts: string[] = [];
+  if (!loading && !stats.brainPublished)
+    alerts.push("Cérebro ainda não publicado — publique os pilares em Cérebro.");
+  if (!loading)
+    alerts.push("Nenhum plano de assinatura publicado — configure em Assinaturas.");
 
   return (
     <AdminShell>
@@ -54,7 +105,7 @@ export default function Dashboard() {
             </button>
             {open && (
               <div className="admin-dropdown">
-                {PERIODS.map(p => (
+                {Object.keys(PERIODS).map(p => (
                   <button key={p} className={`admin-dropdown-item${p === period ? " admin-dropdown-item--active" : ""}`}
                     onClick={() => { setPeriod(p); setOpen(false); }}>
                     {p}
@@ -66,17 +117,19 @@ export default function Dashboard() {
         </div>
 
         {/* Alertas */}
-        <div className="admin-alerts">
-          {ALERTS.map((a, i) => (
-            <div key={i} className={`admin-alert admin-alert--${a.type}`}>
-              <AlertTriangle size={15} /> {a.msg}
-            </div>
-          ))}
-        </div>
+        {alerts.length > 0 && (
+          <div className="admin-alerts">
+            {alerts.map((msg, i) => (
+              <div key={i} className="admin-alert admin-alert--warn">
+                <AlertTriangle size={15} /> {msg}
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Métricas */}
         <div className="admin-cards">
-          {CARDS.map(({ label, value, sub, icon: Icon, color }) => (
+          {cards.map(({ label, value, sub, icon: Icon, color }) => (
             <div key={label} className="admin-card">
               <div className="admin-card-top">
                 <div className="admin-card-icon" style={{ background: color + "20", color }}>
@@ -96,7 +149,7 @@ export default function Dashboard() {
           <h2 className="admin-section-title">Evolução de Usuários</h2>
           <div className="admin-chart-placeholder">
             <Brain size={32} style={{ color: "var(--admin-muted)" }} />
-            <p>Conecte o Supabase para visualizar dados reais</p>
+            <p>{stats.totalUsers > 0 ? `${stats.totalUsers} usuário(s) cadastrado(s)` : "Nenhum usuário cadastrado ainda"}</p>
           </div>
         </div>
 
@@ -110,7 +163,7 @@ export default function Dashboard() {
           <div className="admin-chart-card">
             <h2 className="admin-section-title">Consumo de IA</h2>
             <div className="admin-chart-placeholder" style={{ height: 140 }}>
-              <p>Aguardando configuração do provedor de IA</p>
+              <p>{stats.tokens > 0 ? `${stats.tokens.toLocaleString("pt-BR")} tokens no período` : "Nenhum consumo de IA no período"}</p>
             </div>
           </div>
         </div>
