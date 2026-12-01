@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useState, useEffect } from "react";
 import { BookOpen, HandHeart, BookMarked, GraduationCap, Gamepad2, Heart, Bell, ChevronRight, Sparkles } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
+import { supabase } from "@/lib/supabase";
 import logo from "@/assets/ovelha-logo.png";
 
 export const Route = createFileRoute("/app/home")({ component: HomeScreen });
@@ -25,12 +27,22 @@ function getGreeting() {
 }
 
 function HomeScreen() {
+  const [firstName, setFirstName] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      const { data } = await supabase.auth.getUser();
+      const nome = (data.user?.user_metadata?.nome as string | undefined)?.trim();
+      if (nome) setFirstName(nome.split(/\s+/)[0]);
+    })();
+  }, []);
+
   return (
     <AppShell>
       <div className="home-page">
         <header className="home-header">
           <div>
-            <p className="home-greeting">{getGreeting()} 🌿</p>
+            <p className="home-greeting">{getGreeting()}{firstName ? `, ${firstName}` : ""} 🌿</p>
             <h1 className="home-title">Sua jornada de fé</h1>
           </div>
           <button className="icon-btn" aria-label="Notificações"><Bell size={20} /></button>
