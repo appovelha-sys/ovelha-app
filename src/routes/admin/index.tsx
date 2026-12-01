@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 
 export const Route = createFileRoute("/admin/")({ component: AdminLogin });
 
-const ADMIN_EMAIL = "sarahstefhani1999@gmail.com";
+const ADMIN_EMAIL = "appovelha@gmail.com";
 
 function AdminLogin() {
   const navigate = useNavigate();
