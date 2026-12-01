@@ -3,7 +3,6 @@ import { useState, useEffect } from "react";
 import { BookOpen, HandHeart, BookMarked, GraduationCap, Gamepad2, Heart, Bell, ChevronRight, Sparkles } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { supabase } from "@/lib/supabase";
-import logo from "@/assets/ovelha-logo.png";
 
 export const Route = createFileRoute("/app/home")({ component: HomeScreen });
 
@@ -55,7 +54,6 @@ function HomeScreen() {
             <p className="feat-text">Ele sempre te ouve, te ama e está com você.</p>
             <button className="feat-btn">Começar agora</button>
           </div>
-          <img src={logo} alt="Ovelha" className="feat-mascot" draggable={false} />
         </div>
 
         <section className="home-section">
