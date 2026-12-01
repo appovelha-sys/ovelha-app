@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { Send } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { supabase } from "@/lib/supabase";
+import jesusOvelha from "@/assets/jesus-ovelha.webp";
 
 export const Route = createFileRoute("/app/chat")({ component: ChatScreen });
 
@@ -148,7 +149,9 @@ function ChatScreen() {
       <div className="app-chat-screen">
         {/* Header */}
         <header className="app-chat-header">
-          <div className="app-chat-avatar">🐑</div>
+          <div className="app-chat-avatar">
+            <img src={jesusOvelha} alt="Jesus e a ovelha" />
+          </div>
           <div>
             <div className="app-chat-name">ovelha.</div>
             <div className="app-chat-status">Seu lugar pertinho de Jesus</div>
