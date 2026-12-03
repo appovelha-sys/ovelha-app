@@ -92,3 +92,56 @@ create policy "Usuário vê só suas conversas" on public.conversations
   for all using (auth.uid() = user_id);
 create policy "Admin ve todas as conversas" on public.conversations
   for select using (auth.jwt() ->> 'email' = 'appovelha@gmail.com');
+
+-- Status diários do JC (gerados automaticamente)
+create table if not exists public.statuses (
+  id uuid default gen_random_uuid() primary key,
+  content text not null,
+  bible_ref text,
+  category text not null,
+  bg_color text not null default '#F7F0E5',
+  text_color text not null default '#5A4A3F',
+  font_style text not null default 'default',
+  emoji text,
+  published_at timestamptz not null,
+  expires_at timestamptz not null,
+  active boolean default true,
+  error_log text,
+  created_at timestamptz default now()
+);
+alter table public.statuses enable row level security;
+create policy "Leitura pública dos status" on public.statuses
+  for select using (true);
+create policy "Admin gerencia status" on public.statuses
+  for all using (auth.jwt() ->> 'email' = 'appovelha@gmail.com');
+
+-- Visualizações de status (por usuário)
+create table if not exists public.status_views (
+  id uuid default gen_random_uuid() primary key,
+  status_id uuid references public.statuses on delete cascade,
+  user_id uuid references auth.users on delete cascade,
+  viewed_at timestamptz default now(),
+  unique(status_id, user_id)
+);
+alter table public.status_views enable row level security;
+create policy "Usuário registra própria visualização" on public.status_views
+  for insert with check (auth.uid() = user_id);
+create policy "Usuário vê próprias visualizações" on public.status_views
+  for select using (auth.uid() = user_id);
+create policy "Admin vê todas visualizações" on public.status_views
+  for select using (auth.jwt() ->> 'email' = 'appovelha@gmail.com');
+
+-- Reações de status
+create table if not exists public.status_reactions (
+  id uuid default gen_random_uuid() primary key,
+  status_id uuid references public.statuses on delete cascade,
+  user_id uuid references auth.users on delete cascade,
+  reaction text not null default '🤎',
+  created_at timestamptz default now(),
+  unique(status_id, user_id)
+);
+alter table public.status_reactions enable row level security;
+create policy "Usuário gerencia própria reação" on public.status_reactions
+  for all using (auth.uid() = user_id);
+create policy "Admin vê todas reações" on public.status_reactions
+  for select using (auth.jwt() ->> 'email' = 'appovelha@gmail.com');

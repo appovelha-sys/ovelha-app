@@ -3,7 +3,8 @@ import { useState, useRef, useEffect, useCallback, type ReactNode } from "react"
 import {
   Send, Smile, Mic, MoreVertical, X, Search, Copy, Share2,
   Heart, RefreshCw, Volume2, Flag, Trash2, MessageSquarePlus,
-  Type, Info, Pause, Play, Square, VolumeX, Check,
+  Type, Info, Pause, Play, Square, VolumeX, Check, ChevronLeft,
+  Download, MessageCircle,
 } from "lucide-react";
 import { AppShell } from "@/components/app/AppShell";
 import { supabase } from "@/lib/supabase";
@@ -22,7 +23,7 @@ type Msg = {
   content: string;
   created_at?: string;
   favorited?: boolean;
-  audio_url?: string;
+  status_preview?: StatusData | null;
 };
 
 type SupabaseMsg = {
@@ -31,6 +32,19 @@ type SupabaseMsg = {
   content: string;
   created_at: string;
   favorited?: boolean;
+};
+
+type StatusData = {
+  id: string;
+  content: string;
+  bible_ref?: string;
+  category: string;
+  bg_color: string;
+  text_color: string;
+  font_style: string;
+  emoji?: string;
+  published_at: string;
+  expires_at: string;
 };
 
 /* ═══════════════════════════════════════════════════════════════
@@ -86,6 +100,43 @@ async function callAI(message: string, history: Msg[]): Promise<string> {
   return json.response ?? "Não consegui responder agora. Tente novamente!";
 }
 
+async function fetchActiveStatus(): Promise<StatusData | null> {
+  const now = new Date().toISOString();
+  const { data } = await supabase
+    .from("statuses")
+    .select("*")
+    .eq("active", true)
+    .lte("published_at", now)
+    .gte("expires_at", now)
+    .order("published_at", { ascending: false })
+    .limit(1);
+  return (data && data.length > 0) ? data[0] as StatusData : null;
+}
+
+async function checkStatusViewed(statusId: string, userId: string): Promise<boolean> {
+  const { data } = await supabase
+    .from("status_views")
+    .select("id")
+    .eq("status_id", statusId)
+    .eq("user_id", userId)
+    .limit(1);
+  return (data?.length ?? 0) > 0;
+}
+
+async function markStatusViewed(statusId: string, userId: string) {
+  await supabase.from("status_views").upsert(
+    { status_id: statusId, user_id: userId },
+    { onConflict: "status_id,user_id" },
+  );
+}
+
+async function reactToStatus(statusId: string, userId: string, reaction: string) {
+  await supabase.from("status_reactions").upsert(
+    { status_id: statusId, user_id: userId, reaction },
+    { onConflict: "status_id,user_id" },
+  );
+}
+
 /* ═══════════════════════════════════════════════════════════════
    UI HELPERS
    ═══════════════════════════════════════════════════════════════ */
@@ -132,12 +183,19 @@ function copyText(text: string) {
 
 async function shareText(text: string) {
   if (navigator.share) {
-    try {
-      await navigator.share({ text });
-    } catch {}
+    try { await navigator.share({ text }); } catch {}
   } else {
     copyText(text);
   }
+}
+
+function statusTimeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "agora";
+  if (mins < 60) return `${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  return `${hrs}h atrás`;
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -171,37 +229,22 @@ function EmojiPicker({ onSelect }: { onSelect: (e: string) => void; onClose: () 
       <div className="emoji-picker-header">
         <div className="emoji-search-row">
           <Search size={14} />
-          <input
-            type="text"
-            placeholder="Buscar emoji..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="emoji-search-input"
-            autoFocus
-          />
+          <input type="text" placeholder="Buscar emoji..." value={search}
+            onChange={e => setSearch(e.target.value)} className="emoji-search-input" autoFocus />
           {search && <button className="emoji-search-clear" onClick={() => setSearch("")}><X size={12} /></button>}
         </div>
         <div className="emoji-tabs">
           {categories.map(c => (
-            <button
-              key={c.id}
-              className={`emoji-tab${activeTab === c.id ? " emoji-tab--active" : ""}`}
-              onClick={() => scrollToCategory(c.id)}
-              title={c.label}
-            >
-              {c.icon}
-            </button>
+            <button key={c.id} className={`emoji-tab${activeTab === c.id ? " emoji-tab--active" : ""}`}
+              onClick={() => scrollToCategory(c.id)} title={c.label}>{c.icon}</button>
           ))}
         </div>
       </div>
-
       <div className="emoji-picker-content" ref={contentRef}>
         {search ? (
           <div className="emoji-grid">
-            {categories.flatMap(c => c.emojis)
-              .filter(e => e.includes(search) || search.length < 2)
-              .slice(0, 80)
-              .map((e, i) => (
+            {categories.flatMap(c => c.emojis).filter(e => e.includes(search) || search.length < 2)
+              .slice(0, 80).map((e, i) => (
                 <button key={i} className="emoji-btn" onClick={() => handleSelect(e)}>{e}</button>
               ))}
           </div>
@@ -246,15 +289,12 @@ function AudioRecorder({ onSend, onCancel }: { onSend: (blob: Blob) => void; onC
         recorder.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
         recorder.onstop = () => {
           const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-          const url = URL.createObjectURL(blob);
-          setAudioUrl(url);
+          setAudioUrl(URL.createObjectURL(blob));
           setState("preview");
         };
         recorder.start();
         timerRef.current = window.setInterval(() => setSeconds(s => s + 1), 1000);
-      } catch {
-        onCancel();
-      }
+      } catch { onCancel(); }
     })();
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -262,76 +302,32 @@ function AudioRecorder({ onSend, onCancel }: { onSend: (blob: Blob) => void; onC
     };
   }, [onCancel]);
 
-  function pause() {
-    mediaRef.current?.pause();
-    clearInterval(timerRef.current);
-    setState("paused");
-  }
-
-  function resume() {
-    mediaRef.current?.resume();
-    timerRef.current = window.setInterval(() => setSeconds(s => s + 1), 1000);
-    setState("recording");
-  }
-
-  function stop() {
-    clearInterval(timerRef.current);
-    mediaRef.current?.stop();
-    mediaRef.current?.stream.getTracks().forEach(t => t.stop());
-  }
-
-  function cancel() {
-    clearInterval(timerRef.current);
-    if (mediaRef.current && mediaRef.current.state !== "inactive") {
-      mediaRef.current.stop();
-      mediaRef.current.stream.getTracks().forEach(t => t.stop());
-    }
-    onCancel();
-  }
-
-  function send() {
-    if (chunksRef.current.length > 0) {
-      const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-      onSend(blob);
-    }
-  }
-
   const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
   const ss = String(seconds % 60).padStart(2, "0");
+
+  function stop() { clearInterval(timerRef.current); mediaRef.current?.stop(); mediaRef.current?.stream.getTracks().forEach(t => t.stop()); }
+  function cancel() { clearInterval(timerRef.current); if (mediaRef.current && mediaRef.current.state !== "inactive") { mediaRef.current.stop(); mediaRef.current.stream.getTracks().forEach(t => t.stop()); } onCancel(); }
+  function send() { if (chunksRef.current.length > 0) onSend(new Blob(chunksRef.current, { type: "audio/webm" })); }
 
   return (
     <div className="audio-recorder">
       {state === "preview" ? (
         <>
-          <button className="audio-rec-btn audio-rec-btn--cancel" onClick={cancel} title="Cancelar">
-            <Trash2 size={16} />
-          </button>
+          <button className="audio-rec-btn audio-rec-btn--cancel" onClick={cancel}><Trash2 size={16} /></button>
           <audio ref={audioRef} src={audioUrl ?? undefined} controls className="audio-preview" />
-          <button className="audio-rec-btn audio-rec-btn--send" onClick={send} title="Enviar">
-            <Send size={16} />
-          </button>
+          <button className="audio-rec-btn audio-rec-btn--send" onClick={send}><Send size={16} /></button>
         </>
       ) : (
         <>
-          <button className="audio-rec-btn audio-rec-btn--cancel" onClick={cancel} title="Cancelar">
-            <X size={16} />
-          </button>
-          <div className="audio-rec-wave">
-            <span /><span /><span /><span /><span />
-          </div>
+          <button className="audio-rec-btn audio-rec-btn--cancel" onClick={cancel}><X size={16} /></button>
+          <div className="audio-rec-wave"><span /><span /><span /><span /><span /></div>
           <span className="audio-rec-timer">{mm}:{ss}</span>
           {state === "recording" ? (
-            <button className="audio-rec-btn" onClick={pause} title="Pausar">
-              <Pause size={16} />
-            </button>
+            <button className="audio-rec-btn" onClick={() => { mediaRef.current?.pause(); clearInterval(timerRef.current); setState("paused"); }}><Pause size={16} /></button>
           ) : (
-            <button className="audio-rec-btn" onClick={resume} title="Retomar">
-              <Play size={16} />
-            </button>
+            <button className="audio-rec-btn" onClick={() => { mediaRef.current?.resume(); timerRef.current = window.setInterval(() => setSeconds(s => s + 1), 1000); setState("recording"); }}><Play size={16} /></button>
           )}
-          <button className="audio-rec-btn audio-rec-btn--stop" onClick={stop} title="Parar">
-            <Square size={14} fill="currentColor" />
-          </button>
+          <button className="audio-rec-btn audio-rec-btn--stop" onClick={stop}><Square size={14} fill="currentColor" /></button>
         </>
       )}
     </div>
@@ -339,48 +335,25 @@ function AudioRecorder({ onSend, onCancel }: { onSend: (blob: Blob) => void; onC
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   MESSAGE ACTIONS MENU
+   MESSAGE ACTIONS / CHAT MENU / MODALS (unchanged)
    ═══════════════════════════════════════════════════════════════ */
 
 type MsgAction = { icon: ReactNode; label: string; action: () => void; danger?: boolean };
 
 function MessageActions({ actions, onClose }: { actions: MsgAction[]; onClose: () => void }) {
-  useEffect(() => {
-    const handler = () => onClose();
-    window.addEventListener("click", handler);
-    return () => window.removeEventListener("click", handler);
-  }, [onClose]);
-
+  useEffect(() => { const h = () => onClose(); window.addEventListener("click", h); return () => window.removeEventListener("click", h); }, [onClose]);
   return (
     <div className="msg-actions-menu" onClick={e => e.stopPropagation()}>
       {actions.map((a, i) => (
-        <button
-          key={i}
-          className={`msg-action-item${a.danger ? " msg-action-item--danger" : ""}`}
-          onClick={() => { a.action(); onClose(); }}
-        >
-          {a.icon}
-          <span>{a.label}</span>
-        </button>
+        <button key={i} className={`msg-action-item${a.danger ? " msg-action-item--danger" : ""}`}
+          onClick={() => { a.action(); onClose(); }}>{a.icon}<span>{a.label}</span></button>
       ))}
     </div>
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   CHAT MENU (3 DOTS)
-   ═══════════════════════════════════════════════════════════════ */
-
-function ChatMenu({ onAction, onClose }: {
-  onAction: (action: string) => void;
-  onClose: () => void;
-}) {
-  useEffect(() => {
-    const handler = () => onClose();
-    window.addEventListener("click", handler);
-    return () => window.removeEventListener("click", handler);
-  }, [onClose]);
-
+function ChatMenu({ onAction, onClose }: { onAction: (a: string) => void; onClose: () => void }) {
+  useEffect(() => { const h = () => onClose(); window.addEventListener("click", h); return () => window.removeEventListener("click", h); }, [onClose]);
   const items = [
     { icon: <MessageSquarePlus size={16} />, label: "Nova conversa", action: "new" },
     { icon: <Heart size={16} />, label: "Mensagens do coração", action: "favorites" },
@@ -390,26 +363,15 @@ function ChatMenu({ onAction, onClose }: {
     { icon: <Info size={16} />, label: "Sobre esta experiência", action: "about" },
     { icon: <Trash2 size={16} />, label: "Excluir conversa", action: "delete" },
   ];
-
   return (
     <div className="chat-menu" onClick={e => e.stopPropagation()}>
       {items.map(item => (
-        <button
-          key={item.action}
-          className={`chat-menu-item${item.action === "delete" ? " chat-menu-item--danger" : ""}`}
-          onClick={() => { onAction(item.action); onClose(); }}
-        >
-          {item.icon}
-          <span>{item.label}</span>
-        </button>
+        <button key={item.action} className={`chat-menu-item${item.action === "delete" ? " chat-menu-item--danger" : ""}`}
+          onClick={() => { onAction(item.action); onClose(); }}>{item.icon}<span>{item.label}</span></button>
       ))}
     </div>
   );
 }
-
-/* ═══════════════════════════════════════════════════════════════
-   ABOUT MODAL
-   ═══════════════════════════════════════════════════════════════ */
 
 function AboutModal({ onClose }: { onClose: () => void }) {
   return (
@@ -420,19 +382,13 @@ function AboutModal({ onClose }: { onClose: () => void }) {
           <h3>Sobre esta experiência</h3>
         </div>
         <div className="chat-modal-body">
-          <p>
-            O <strong>JC</strong> é uma experiência de inteligência artificial inspirada nos
+          <p>O <strong>JC</strong> é uma experiência de inteligência artificial inspirada nos
             ensinamentos de Jesus Cristo. Ele foi criado para ser um companheiro na sua
-            caminhada de fé — oferecendo acolhimento, escuta e orientação com base na Bíblia.
-          </p>
-          <p>
-            As respostas são geradas por IA e não substituem aconselhamento pastoral,
+            caminhada de fé — oferecendo acolhimento, escuta e orientação com base na Bíblia.</p>
+          <p>As respostas são geradas por IA e não substituem aconselhamento pastoral,
             psicológico ou profissional. Busque sempre um líder espiritual ou profissional
-            de saúde quando necessário.
-          </p>
-          <p className="chat-modal-note">
-            🤎 Feito com carinho pelo time Ovelha
-          </p>
+            de saúde quando necessário.</p>
+          <p className="chat-modal-note">🤎 Feito com carinho pelo time Ovelha</p>
         </div>
         <button className="chat-modal-close" onClick={onClose}>Entendi</button>
       </div>
@@ -440,30 +396,18 @@ function AboutModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   FAVORITES MODAL
-   ═══════════════════════════════════════════════════════════════ */
-
 function FavoritesModal({ msgs, onClose }: { msgs: Msg[]; onClose: () => void }) {
   const favs = msgs.filter(m => m.favorited);
   return (
     <div className="chat-modal-overlay" onClick={onClose}>
       <div className="chat-modal chat-modal--wide" onClick={e => e.stopPropagation()}>
-        <div className="chat-modal-header">
-          <Heart size={20} fill="var(--cocoa)" color="var(--cocoa)" />
-          <h3>Mensagens do coração</h3>
-        </div>
+        <div className="chat-modal-header"><Heart size={20} fill="var(--cocoa)" color="var(--cocoa)" /><h3>Mensagens do coração</h3></div>
         <div className="chat-modal-body chat-modal-scroll">
           {favs.length === 0 ? (
-            <p className="chat-modal-empty">Você ainda não tem mensagens favoritas. Toque e segure uma mensagem para salvar.</p>
-          ) : (
-            favs.map((m, i) => (
-              <div key={m.id ?? i} className="fav-msg">
-                <p className="fav-msg-text">{m.content}</p>
-                <span className="fav-msg-time">{formatTime(m.created_at)}</span>
-              </div>
-            ))
-          )}
+            <p className="chat-modal-empty">Você ainda não tem mensagens favoritas. Toque em uma mensagem para salvar.</p>
+          ) : favs.map((m, i) => (
+            <div key={m.id ?? i} className="fav-msg"><p className="fav-msg-text">{m.content}</p><span className="fav-msg-time">{formatTime(m.created_at)}</span></div>
+          ))}
         </div>
         <button className="chat-modal-close" onClick={onClose}>Fechar</button>
       </div>
@@ -471,45 +415,24 @@ function FavoritesModal({ msgs, onClose }: { msgs: Msg[]; onClose: () => void })
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   VOICE SETTINGS MODAL
-   ═══════════════════════════════════════════════════════════════ */
-
 function VoiceModal({ rate, setRate, autoPlay, setAutoPlay, onClose }: {
-  rate: number; setRate: (r: number) => void;
-  autoPlay: boolean; setAutoPlay: (v: boolean) => void;
-  onClose: () => void;
+  rate: number; setRate: (r: number) => void; autoPlay: boolean; setAutoPlay: (v: boolean) => void; onClose: () => void;
 }) {
   return (
     <div className="chat-modal-overlay" onClick={onClose}>
       <div className="chat-modal" onClick={e => e.stopPropagation()}>
-        <div className="chat-modal-header">
-          <Volume2 size={20} />
-          <h3>Configurações de voz</h3>
-        </div>
+        <div className="chat-modal-header"><Volume2 size={20} /><h3>Configurações de voz</h3></div>
         <div className="chat-modal-body">
-          <label className="voice-setting">
-            <span>Velocidade de leitura</span>
+          <label className="voice-setting"><span>Velocidade de leitura</span>
             <div className="voice-speed-row">
               {[0.75, 1, 1.25, 1.5].map(r => (
-                <button
-                  key={r}
-                  className={`voice-speed-btn${rate === r ? " voice-speed-btn--active" : ""}`}
-                  onClick={() => setRate(r)}
-                >
-                  {r}x
-                </button>
+                <button key={r} className={`voice-speed-btn${rate === r ? " voice-speed-btn--active" : ""}`} onClick={() => setRate(r)}>{r}x</button>
               ))}
             </div>
           </label>
-          <label className="voice-setting voice-toggle-row">
-            <span>Reprodução automática</span>
-            <button
-              className={`voice-toggle${autoPlay ? " voice-toggle--on" : ""}`}
-              onClick={() => setAutoPlay(!autoPlay)}
-            >
-              <span className="voice-toggle-thumb" />
-            </button>
+          <label className="voice-setting voice-toggle-row"><span>Reprodução automática</span>
+            <button className={`voice-toggle${autoPlay ? " voice-toggle--on" : ""}`} onClick={() => setAutoPlay(!autoPlay)}>
+              <span className="voice-toggle-thumb" /></button>
           </label>
           <p className="voice-disclaimer">Voz gerada por inteligência artificial. Qualidade pode variar conforme o dispositivo.</p>
         </div>
@@ -519,37 +442,15 @@ function VoiceModal({ rate, setRate, autoPlay, setAutoPlay, onClose }: {
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   TEXT SIZE MODAL
-   ═══════════════════════════════════════════════════════════════ */
-
-function TextSizeModal({ size, setSize, onClose }: {
-  size: number; setSize: (s: number) => void; onClose: () => void;
-}) {
+function TextSizeModal({ size, setSize, onClose }: { size: number; setSize: (s: number) => void; onClose: () => void }) {
   return (
     <div className="chat-modal-overlay" onClick={onClose}>
       <div className="chat-modal" onClick={e => e.stopPropagation()}>
-        <div className="chat-modal-header">
-          <Type size={20} />
-          <h3>Tamanho do texto</h3>
-        </div>
+        <div className="chat-modal-header"><Type size={20} /><h3>Tamanho do texto</h3></div>
         <div className="chat-modal-body">
-          <div className="text-size-preview" style={{ fontSize: size }}>
-            Exemplo de como o texto vai aparecer nas mensagens.
-          </div>
-          <input
-            type="range"
-            min={12}
-            max={22}
-            step={1}
-            value={size}
-            onChange={e => setSize(Number(e.target.value))}
-            className="text-size-slider"
-          />
-          <div className="text-size-labels">
-            <span>A</span>
-            <span style={{ fontSize: 18 }}>A</span>
-          </div>
+          <div className="text-size-preview" style={{ fontSize: size }}>Exemplo de como o texto vai aparecer nas mensagens.</div>
+          <input type="range" min={12} max={22} step={1} value={size} onChange={e => setSize(Number(e.target.value))} className="text-size-slider" />
+          <div className="text-size-labels"><span>A</span><span style={{ fontSize: 18 }}>A</span></div>
         </div>
         <button className="chat-modal-close" onClick={onClose}>Fechar</button>
       </div>
@@ -557,26 +458,168 @@ function TextSizeModal({ size, setSize, onClose }: {
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   SEARCH BAR
-   ═══════════════════════════════════════════════════════════════ */
-
 function SearchBar({ query, setQuery, count, onClose }: {
   query: string; setQuery: (q: string) => void; count: number; onClose: () => void;
 }) {
   return (
     <div className="chat-search-bar">
       <Search size={14} />
-      <input
-        type="text"
-        placeholder="Buscar na conversa..."
-        value={query}
-        onChange={e => setQuery(e.target.value)}
-        autoFocus
-        className="chat-search-input"
-      />
+      <input type="text" placeholder="Buscar na conversa..." value={query}
+        onChange={e => setQuery(e.target.value)} autoFocus className="chat-search-input" />
       {query && <span className="chat-search-count">{count} resultado{count !== 1 ? "s" : ""}</span>}
       <button className="chat-search-close" onClick={onClose}><X size={16} /></button>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   PROFILE SHEET
+   ═══════════════════════════════════════════════════════════════ */
+
+function ProfileSheet({ status, onClose, onViewPhoto, onViewStatus }: {
+  status: StatusData | null;
+  onClose: () => void;
+  onViewPhoto: () => void;
+  onViewStatus: () => void;
+}) {
+  return (
+    <div className="chat-modal-overlay" onClick={onClose}>
+      <div className="profile-sheet" onClick={e => e.stopPropagation()}>
+        <button className="profile-sheet-back" onClick={onClose}><ChevronLeft size={22} /></button>
+        <div className="profile-sheet-content">
+          <button className="profile-photo-btn" onClick={onViewPhoto}>
+            <img src={jesusOvelha} alt="JC" className="profile-photo" />
+          </button>
+          <h2 className="profile-name">JC 🤎</h2>
+          <p className="profile-subtitle">O melhor amigo</p>
+          <div className="profile-status-badge">
+            <span className="profile-online-dot" />
+            <span>Disponível</span>
+          </div>
+          {status && (
+            <button className="profile-status-card" onClick={onViewStatus}
+              style={{ background: status.bg_color, color: status.text_color }}>
+              <span className="profile-status-emoji">{status.emoji}</span>
+              <p className="profile-status-text">{status.content}</p>
+              <span className="profile-status-time">{statusTimeAgo(status.published_at)}</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   PHOTO FULLSCREEN
+   ═══════════════════════════════════════════════════════════════ */
+
+function PhotoFullscreen({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="photo-fullscreen" onClick={onClose}>
+      <button className="photo-fs-close"><X size={24} /></button>
+      <img src={jesusOvelha} alt="JC" className="photo-fs-img" />
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   STATUS VIEWER
+   ═══════════════════════════════════════════════════════════════ */
+
+function StatusViewer({ status, userId, onClose, onReply }: {
+  status: StatusData;
+  userId: string | null;
+  onClose: () => void;
+  onReply: (text: string, statusPreview: StatusData) => void;
+}) {
+  const [progress, setProgress] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [reacted, setReacted] = useState(false);
+  const [showReplyInput, setShowReplyInput] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const intervalRef = useRef<number>(0);
+  const DURATION = 15000;
+
+  useEffect(() => {
+    if (userId) markStatusViewed(status.id, userId);
+  }, [status.id, userId]);
+
+  useEffect(() => {
+    if (paused) return;
+    const start = Date.now() - (progress / 100) * DURATION;
+    intervalRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - start;
+      const pct = Math.min((elapsed / DURATION) * 100, 100);
+      setProgress(pct);
+      if (pct >= 100) { clearInterval(intervalRef.current); onClose(); }
+    }, 50);
+    return () => clearInterval(intervalRef.current);
+  }, [paused, onClose, progress]);
+
+  function handleReact(emoji: string) {
+    setReacted(true);
+    if (userId) reactToStatus(status.id, userId, emoji);
+  }
+
+  function handleSendReply() {
+    if (!replyText.trim()) return;
+    onReply(replyText.trim(), status);
+    onClose();
+  }
+
+  const fontFamily = status.font_style === "serif" ? "Georgia, serif"
+    : status.font_style === "handwritten" ? "'Caveat', cursive"
+    : status.font_style === "display" ? "var(--font-display)"
+    : "var(--font-sans)";
+
+  return (
+    <div className="status-viewer" onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)}>
+      <div className="status-viewer-bar">
+        <div className="status-viewer-bar-fill" style={{ width: `${progress}%` }} />
+      </div>
+
+      <div className="status-viewer-header">
+        <button className="status-viewer-close" onClick={onClose}><X size={22} color="#fff" /></button>
+        <img src={jesusOvelha} alt="" className="status-viewer-avatar" />
+        <div>
+          <span className="status-viewer-name">JC 🤎</span>
+          <span className="status-viewer-time">{statusTimeAgo(status.published_at)}</span>
+        </div>
+      </div>
+
+      <div className="status-viewer-content" style={{ background: status.bg_color }}>
+        {status.emoji && <span className="status-viewer-emoji">{status.emoji}</span>}
+        <p className="status-viewer-text" style={{ color: status.text_color, fontFamily }}>{status.content}</p>
+        {status.bible_ref && <p className="status-viewer-ref" style={{ color: status.text_color }}>{status.bible_ref}</p>}
+      </div>
+
+      <div className="status-viewer-actions" onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
+        {showReplyInput ? (
+          <div className="status-reply-row">
+            <input type="text" value={replyText} onChange={e => setReplyText(e.target.value)}
+              placeholder="Responder ao status..." className="status-reply-input" autoFocus
+              onKeyDown={e => { if (e.key === "Enter") handleSendReply(); }} />
+            <button className="status-reply-send" onClick={handleSendReply} disabled={!replyText.trim()}><Send size={16} /></button>
+          </div>
+        ) : (
+          <div className="status-action-row">
+            <button className="status-action-btn" onClick={() => handleReact("🤎")} title="Curtir">
+              {reacted ? <Heart size={22} fill="#8B7563" color="#8B7563" /> : <Heart size={22} color="#fff" />}
+            </button>
+            <button className="status-action-btn" onClick={() => setShowReplyInput(true)} title="Responder">
+              <MessageCircle size={22} color="#fff" />
+            </button>
+            <button className="status-action-btn" onClick={() => shareText(status.content)} title="Compartilhar">
+              <Share2 size={22} color="#fff" />
+            </button>
+            <button className="status-action-btn" onClick={() => {
+              const text = status.content + (status.bible_ref ? `\n— ${status.bible_ref}` : "");
+              copyText(text);
+            }} title="Salvar"><Download size={22} color="#fff" /></button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -610,6 +653,13 @@ function ChatScreen() {
   const [playingTTS, setPlayingTTS] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // Status + Profile states
+  const [activeStatus, setActiveStatus] = useState<StatusData | null>(null);
+  const [statusViewed, setStatusViewed] = useState(true);
+  const [showStatus, setShowStatus] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+  const [showPhotoFS, setShowPhotoFS] = useState(false);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -627,11 +677,18 @@ function ChatScreen() {
         const hist = await loadHistory(uid);
         setMsgs(hist);
       }
+      const st = await fetchActiveStatus();
+      setActiveStatus(st);
+      if (st && uid) {
+        const viewed = await checkStatusViewed(st.id, uid);
+        setStatusViewed(viewed);
+      } else {
+        setStatusViewed(true);
+      }
       setLoading(false);
     })();
   }, []);
 
-  // Load saved preferences
   useEffect(() => {
     try {
       const saved = localStorage.getItem("ovelha-chat-prefs");
@@ -645,10 +702,30 @@ function ChatScreen() {
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("ovelha-chat-prefs", JSON.stringify({ textSize, ttsRate, ttsAutoPlay }));
-    } catch {}
+    try { localStorage.setItem("ovelha-chat-prefs", JSON.stringify({ textSize, ttsRate, ttsAutoPlay })); } catch {}
   }, [textSize, ttsRate, ttsAutoPlay]);
+
+  /* ── Avatar click logic ── */
+  function handleAvatarClick() {
+    if (activeStatus && !statusViewed) {
+      setShowStatus(true);
+    } else if (activeStatus) {
+      setShowStatus(true);
+    } else {
+      setShowPhotoFS(true);
+    }
+  }
+
+  function handleStatusClose() {
+    setShowStatus(false);
+    setStatusViewed(true);
+  }
+
+  /* ── Status reply ── */
+  function handleStatusReply(text: string, statusPreview: StatusData) {
+    const content = `[Em resposta ao status] ${text}`;
+    send(content);
+  }
 
   /* ── Send message ── */
   async function send(text?: string) {
@@ -682,127 +759,74 @@ function ChatScreen() {
         setPlayingTTS("auto");
       }
     } catch {
-      const errMsg: Msg = {
-        role: "ai",
-        content: "Ops, tive um problema técnico. Tente de novo daqui a pouco 🙏",
-        created_at: new Date().toISOString(),
-      };
-      setMsgs(m => [...m, errMsg]);
+      setMsgs(m => [...m, { role: "ai", content: "Ops, tive um problema técnico. Tente de novo daqui a pouco 🙏", created_at: new Date().toISOString() }]);
     } finally {
       setTyping(false);
     }
   }
 
-  /* ── Regenerate last AI response ── */
   async function regenerate(msgIndex: number) {
     const msg = msgs[msgIndex];
     if (!msg || msg.role !== "ai") return;
     const userMsgsBefore = msgs.slice(0, msgIndex);
     const lastUser = [...userMsgsBefore].reverse().find(m => m.role === "user");
     if (!lastUser) return;
-
     setTyping(true);
     try {
       const aiText = await callAI(lastUser.content, userMsgsBefore);
-      setMsgs(m => {
-        const copy = [...m];
-        copy[msgIndex] = { ...copy[msgIndex], content: aiText };
-        return copy;
-      });
-      if (msg.id) {
-        await supabase.from("conversations").update({ content: aiText }).eq("id", msg.id);
-      }
+      setMsgs(m => { const copy = [...m]; copy[msgIndex] = { ...copy[msgIndex], content: aiText }; return copy; });
+      if (msg.id) await supabase.from("conversations").update({ content: aiText }).eq("id", msg.id);
     } catch {}
     setTyping(false);
   }
 
-  /* ── Audio send ── */
   async function handleAudioSend(blob: Blob) {
     setRecording(false);
     const formData = new FormData();
     formData.append("audio", blob, "recording.webm");
     try {
       const res = await fetch("/api/transcribe", { method: "POST", body: formData });
-      if (res.ok) {
-        const { text } = await res.json();
-        if (text) await send(text);
-      } else {
-        await send("[Áudio não transcrito — tente digitar a mensagem]");
-      }
-    } catch {
-      await send("[Áudio não transcrito — tente digitar a mensagem]");
-    }
+      if (res.ok) { const { text } = await res.json(); if (text) await send(text); }
+      else await send("[Áudio não transcrito — tente digitar a mensagem]");
+    } catch { await send("[Áudio não transcrito — tente digitar a mensagem]"); }
   }
 
-  /* ── TTS ── */
   function handleTTS(msgId: string, text: string) {
-    if (playingTTS === msgId) {
-      speechSynthesis.cancel();
-      setPlayingTTS(null);
-    } else {
-      setPlayingTTS(msgId);
-      speakText(text, ttsRate, () => setPlayingTTS(null));
-    }
+    if (playingTTS === msgId) { speechSynthesis.cancel(); setPlayingTTS(null); }
+    else { setPlayingTTS(msgId); speakText(text, ttsRate, () => setPlayingTTS(null)); }
   }
 
-  /* ── Favorite toggle ── */
   function handleFavorite(msg: Msg, index: number) {
-    const newVal = !msg.favorited;
-    setMsgs(m => {
-      const copy = [...m];
-      copy[index] = { ...copy[index], favorited: newVal };
-      return copy;
-    });
-    if (msg.id) toggleFavorite(msg.id, newVal);
+    const v = !msg.favorited;
+    setMsgs(m => { const c = [...m]; c[index] = { ...c[index], favorited: v }; return c; });
+    if (msg.id) toggleFavorite(msg.id, v);
   }
 
-  /* ── Copy ── */
   function handleCopy(msg: Msg) {
     copyText(msg.content);
     setCopiedId(msg.id ?? null);
     setTimeout(() => setCopiedId(null), 2000);
   }
 
-  /* ── Menu actions ── */
   function handleMenuAction(action: string) {
     switch (action) {
-      case "new":
-        if (msgs.length > 0 && confirm("Iniciar uma nova conversa?")) {
-          setMsgs([]);
-        }
-        break;
-      case "favorites":
-        setShowFavorites(true);
-        break;
-      case "search":
-        setShowSearch(true);
-        break;
-      case "voice":
-        setShowVoice(true);
-        break;
-      case "textsize":
-        setShowTextSize(true);
-        break;
-      case "about":
-        setShowAbout(true);
-        break;
+      case "new": if (msgs.length > 0 && confirm("Iniciar uma nova conversa?")) setMsgs([]); break;
+      case "favorites": setShowFavorites(true); break;
+      case "search": setShowSearch(true); break;
+      case "voice": setShowVoice(true); break;
+      case "textsize": setShowTextSize(true); break;
+      case "about": setShowAbout(true); break;
       case "delete":
         if (msgs.length > 0 && confirm("Excluir toda a conversa? Essa ação não pode ser desfeita.")) {
-          if (userId) {
-            supabase.from("conversations").delete().eq("user_id", userId).then(() => {});
-          }
+          if (userId) supabase.from("conversations").delete().eq("user_id", userId).then(() => {});
           setMsgs([]);
         }
         break;
     }
   }
 
-  /* ── Keyboard ── */
   function onKey(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      send();
-    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
   }
 
   function onInput(e: React.ChangeEvent<HTMLTextAreaElement>) {
@@ -811,101 +835,49 @@ function ChatScreen() {
     e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
   }
 
-  /* ── Message actions builder ── */
   function getActions(msg: Msg, index: number): MsgAction[] {
-    const actions: MsgAction[] = [];
-    if (msg.role === "ai") {
-      actions.push({
-        icon: playingTTS === (msg.id ?? `m${index}`) ? <VolumeX size={15} /> : <Volume2 size={15} />,
-        label: playingTTS === (msg.id ?? `m${index}`) ? "Parar leitura" : "Ouvir resposta",
-        action: () => handleTTS(msg.id ?? `m${index}`, msg.content),
-      });
-    }
-    actions.push({
-      icon: copiedId === msg.id ? <Check size={15} /> : <Copy size={15} />,
-      label: copiedId === msg.id ? "Copiado!" : "Copiar",
-      action: () => handleCopy(msg),
-    });
-    actions.push({
-      icon: <Share2 size={15} />,
-      label: "Compartilhar",
-      action: () => shareText(msg.content),
-    });
-    actions.push({
-      icon: <Heart size={15} fill={msg.favorited ? "var(--cocoa)" : "none"} />,
-      label: msg.favorited ? "Remover dos favoritos" : "Mensagem do coração",
-      action: () => handleFavorite(msg, index),
-    });
-    if (msg.role === "ai") {
-      actions.push({
-        icon: <RefreshCw size={15} />,
-        label: "Regenerar resposta",
-        action: () => regenerate(index),
-      });
-    }
-    if (msg.role === "ai") {
-      actions.push({
-        icon: <Flag size={15} />,
-        label: "Reportar resposta",
-        action: () => alert("Obrigado pelo feedback! Vamos analisar essa resposta."),
-        danger: true,
-      });
-    }
-    return actions;
+    const a: MsgAction[] = [];
+    if (msg.role === "ai") a.push({ icon: playingTTS === (msg.id ?? `m${index}`) ? <VolumeX size={15} /> : <Volume2 size={15} />, label: playingTTS === (msg.id ?? `m${index}`) ? "Parar leitura" : "Ouvir resposta", action: () => handleTTS(msg.id ?? `m${index}`, msg.content) });
+    a.push({ icon: copiedId === msg.id ? <Check size={15} /> : <Copy size={15} />, label: copiedId === msg.id ? "Copiado!" : "Copiar", action: () => handleCopy(msg) });
+    a.push({ icon: <Share2 size={15} />, label: "Compartilhar", action: () => shareText(msg.content) });
+    a.push({ icon: <Heart size={15} fill={msg.favorited ? "var(--cocoa)" : "none"} />, label: msg.favorited ? "Remover dos favoritos" : "Mensagem do coração", action: () => handleFavorite(msg, index) });
+    if (msg.role === "ai") a.push({ icon: <RefreshCw size={15} />, label: "Regenerar resposta", action: () => regenerate(index) });
+    if (msg.role === "ai") a.push({ icon: <Flag size={15} />, label: "Reportar resposta", action: () => alert("Obrigado pelo feedback! Vamos analisar essa resposta."), danger: true });
+    return a;
   }
 
-  /* ── Search filter ── */
   const searchLower = searchQuery.toLowerCase();
-  const searchCount = searchQuery
-    ? msgs.filter(m => m.content.toLowerCase().includes(searchLower)).length
-    : 0;
+  const searchCount = searchQuery ? msgs.filter(m => m.content.toLowerCase().includes(searchLower)).length : 0;
 
-  /* ── Loading state ── */
+  const avatarRingClass = activeStatus
+    ? (statusViewed ? "app-chat-avatar--ring-viewed" : "app-chat-avatar--ring-active")
+    : "";
+
   if (loading) {
-    return (
-      <AppShell>
-        <div className="app-chat-screen">
-          <div className="app-chat-loading">
-            <span /><span /><span />
-          </div>
-        </div>
-      </AppShell>
-    );
+    return (<AppShell><div className="app-chat-screen"><div className="app-chat-loading"><span /><span /><span /></div></div></AppShell>);
   }
 
   return (
     <AppShell>
       <div className="app-chat-screen">
-        {/* ── Header ── */}
+        {/* Header */}
         <header className="app-chat-header">
-          <div className="app-chat-avatar">
+          <button className={`app-chat-avatar ${avatarRingClass}`} onClick={handleAvatarClick}>
             <img src={jesusOvelha} alt="JC" />
-          </div>
-          <div className="app-chat-header-info">
+          </button>
+          <button className="app-chat-header-info" onClick={() => setShowProfile(true)}>
             <div className="app-chat-name">JC 🤎</div>
-            <div className="app-chat-status">Experiência com IA inspirada em Jesus</div>
-          </div>
-          <button
-            className="app-chat-menu-btn"
-            onClick={(e) => { e.stopPropagation(); setShowMenu(m => !m); }}
-            aria-label="Menu"
-          >
+            <div className="app-chat-status">O melhor amigo</div>
+          </button>
+          <button className="app-chat-menu-btn" onClick={(e) => { e.stopPropagation(); setShowMenu(m => !m); }} aria-label="Menu">
             <MoreVertical size={20} />
           </button>
           {showMenu && <ChatMenu onAction={handleMenuAction} onClose={() => setShowMenu(false)} />}
         </header>
 
-        {/* ── Search bar ── */}
-        {showSearch && (
-          <SearchBar
-            query={searchQuery}
-            setQuery={setSearchQuery}
-            count={searchCount}
-            onClose={() => { setShowSearch(false); setSearchQuery(""); }}
-          />
-        )}
+        {showSearch && <SearchBar query={searchQuery} setQuery={setSearchQuery} count={searchCount} onClose={() => { setShowSearch(false); setSearchQuery(""); }} />}
 
-        {/* ── Messages ── */}
+        {/* Messages */}
         <div className="app-chat-msgs">
           {msgs.length === 0 && !typing && (
             <div className="app-chat-empty">
@@ -915,40 +887,21 @@ function ChatScreen() {
           )}
 
           {msgs.map((m, i) => {
-            const isHighlighted = searchQuery && m.content.toLowerCase().includes(searchLower);
-            const msgKey = m.id ?? `m${i}`;
-
+            const isHL = searchQuery && m.content.toLowerCase().includes(searchLower);
+            const mk = m.id ?? `m${i}`;
             return (
-              <div key={msgKey}>
-                {shouldShowDate(msgs, i) && m.created_at && (
-                  <div className="chat-date-sep">
-                    <span>{formatDate(m.created_at)}</span>
-                  </div>
-                )}
-
-                <div
-                  className={`app-chat-msg app-chat-msg--${m.role}${isHighlighted ? " app-chat-msg--highlight" : ""}`}
-                  onClick={(e) => { e.stopPropagation(); setActiveActions(activeActions === msgKey ? null : msgKey); }}
-                >
-                  {m.role === "ai" && (
-                    <div className="app-chat-ai-avatar">
-                      <img src={jesusOvelha} alt="" />
-                    </div>
-                  )}
+              <div key={mk}>
+                {shouldShowDate(msgs, i) && m.created_at && <div className="chat-date-sep"><span>{formatDate(m.created_at)}</span></div>}
+                <div className={`app-chat-msg app-chat-msg--${m.role}${isHL ? " app-chat-msg--highlight" : ""}`}
+                  onClick={(e) => { e.stopPropagation(); setActiveActions(activeActions === mk ? null : mk); }}>
+                  {m.role === "ai" && <div className="app-chat-ai-avatar"><img src={jesusOvelha} alt="" /></div>}
                   <div className="app-chat-bubble-wrap">
-                    <div className="app-chat-bubble" style={{ fontSize: textSize }}>
-                      {m.content}
-                    </div>
+                    <div className="app-chat-bubble" style={{ fontSize: textSize }}>{m.content}</div>
                     <div className="app-chat-msg-meta">
                       <span className="app-chat-msg-time">{formatTime(m.created_at)}</span>
                       {m.favorited && <Heart size={10} fill="var(--cocoa)" color="var(--cocoa)" />}
                     </div>
-                    {activeActions === msgKey && (
-                      <MessageActions
-                        actions={getActions(m, i)}
-                        onClose={() => setActiveActions(null)}
-                      />
-                    )}
+                    {activeActions === mk && <MessageActions actions={getActions(m, i)} onClose={() => setActiveActions(null)} />}
                   </div>
                 </div>
               </div>
@@ -957,92 +910,40 @@ function ChatScreen() {
 
           {typing && (
             <div className="app-chat-msg app-chat-msg--ai">
-              <div className="app-chat-ai-avatar">
-                <img src={jesusOvelha} alt="" />
-              </div>
-              <div className="app-chat-bubble app-chat-bubble--typing">
-                <span /><span /><span />
-              </div>
+              <div className="app-chat-ai-avatar"><img src={jesusOvelha} alt="" /></div>
+              <div className="app-chat-bubble app-chat-bubble--typing"><span /><span /><span /></div>
             </div>
           )}
-
           <div ref={bottomRef} />
         </div>
 
-        {/* ── Emoji picker ── */}
-        {showEmoji && (
-          <EmojiPicker
-            onSelect={(emoji) => {
-              setInput(prev => prev + emoji);
-              textareaRef.current?.focus();
-            }}
-            onClose={() => setShowEmoji(false)}
-          />
-        )}
+        {showEmoji && <EmojiPicker onSelect={(emoji) => { setInput(p => p + emoji); textareaRef.current?.focus(); }} onClose={() => setShowEmoji(false)} />}
 
-        {/* ── Input row ── */}
         {recording ? (
-          <AudioRecorder
-            onSend={handleAudioSend}
-            onCancel={() => setRecording(false)}
-          />
+          <AudioRecorder onSend={handleAudioSend} onCancel={() => setRecording(false)} />
         ) : (
           <div className="app-chat-input-row">
-            <button
-              className="app-chat-icon-btn"
-              onClick={() => setShowEmoji(e => !e)}
-              aria-label="Emojis"
-            >
+            <button className="app-chat-icon-btn" onClick={() => setShowEmoji(e => !e)} aria-label="Emojis">
               {showEmoji ? <X size={20} /> : <Smile size={20} />}
             </button>
-            <textarea
-              ref={textareaRef}
-              className="app-chat-input"
-              rows={1}
-              placeholder="Pode me contar..."
-              value={input}
-              onChange={onInput}
-              onKeyDown={onKey}
-              disabled={typing}
-            />
+            <textarea ref={textareaRef} className="app-chat-input" rows={1} placeholder="Pode me contar..."
+              value={input} onChange={onInput} onKeyDown={onKey} disabled={typing} />
             {input.trim() ? (
-              <button
-                className="app-chat-send"
-                onClick={() => send()}
-                disabled={typing}
-                aria-label="Enviar"
-              >
-                <Send size={18} />
-              </button>
+              <button className="app-chat-send" onClick={() => send()} disabled={typing} aria-label="Enviar"><Send size={18} /></button>
             ) : (
-              <button
-                className="app-chat-mic-btn"
-                onClick={() => setRecording(true)}
-                disabled={typing}
-                aria-label="Gravar áudio"
-              >
-                <Mic size={20} />
-              </button>
+              <button className="app-chat-mic-btn" onClick={() => setRecording(true)} disabled={typing} aria-label="Gravar áudio"><Mic size={20} /></button>
             )}
           </div>
         )}
 
-        {/* ── Modals ── */}
+        {/* Modals */}
         {showAbout && <AboutModal onClose={() => setShowAbout(false)} />}
         {showFavorites && <FavoritesModal msgs={msgs} onClose={() => setShowFavorites(false)} />}
-        {showVoice && (
-          <VoiceModal
-            rate={ttsRate} setRate={setTtsRate}
-            autoPlay={ttsAutoPlay} setAutoPlay={setTtsAutoPlay}
-            onClose={() => setShowVoice(false)}
-          />
-        )}
-        {showTextSize && (
-          <TextSizeModal
-            size={textSize} setSize={setTextSize}
-            onClose={() => setShowTextSize(false)}
-          />
-        )}
+        {showVoice && <VoiceModal rate={ttsRate} setRate={setTtsRate} autoPlay={ttsAutoPlay} setAutoPlay={setTtsAutoPlay} onClose={() => setShowVoice(false)} />}
+        {showTextSize && <TextSizeModal size={textSize} setSize={setTextSize} onClose={() => setShowTextSize(false)} />}
+        {showProfile && <ProfileSheet status={activeStatus} onClose={() => setShowProfile(false)} onViewPhoto={() => { setShowProfile(false); setShowPhotoFS(true); }} onViewStatus={() => { setShowProfile(false); if (activeStatus) setShowStatus(true); }} />}
+        {showPhotoFS && <PhotoFullscreen onClose={() => setShowPhotoFS(false)} />}
+        {showStatus && activeStatus && <StatusViewer status={activeStatus} userId={userId} onClose={handleStatusClose} onReply={handleStatusReply} />}
       </div>
     </AppShell>
   );

@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   LayoutDashboard, Brain, BookOpen, FlaskConical, Users, MessageSquare,
-  CreditCard, DollarSign, Bell, Bot, BarChart2, History, Settings,
+  CircleDot, CreditCard, DollarSign, Bell, Bot, BarChart2, History, Settings,
   ChevronLeft, ChevronRight, LogOut, Menu, X,
 } from "lucide-react";
 
@@ -13,6 +13,7 @@ const NAV = [
   { to: "/admin/laboratorio",    icon: FlaskConical,    label: "Laboratório"         },
   { to: "/admin/usuarios",       icon: Users,           label: "Usuários"            },
   { to: "/admin/conversas",      icon: MessageSquare,   label: "Conversas"           },
+  { to: "/admin/status",         icon: CircleDot,       label: "Status"              },
   { to: "/admin/assinaturas",    icon: CreditCard,      label: "Assinaturas"         },
   { to: "/admin/financeiro",     icon: DollarSign,      label: "Financeiro"          },
   { to: "/admin/notificacoes",   icon: Bell,            label: "Notificações"        },

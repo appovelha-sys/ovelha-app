@@ -1279,6 +1279,54 @@ h1, h2, h3, h4, button { font-family: var(--font-display); }
   font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .admin-btn-sm:hover { background: #E8DDD0; }
+
+.admin-page-desc { font-size: 14px; color: var(--admin-muted); margin-top: 2px; }
+.admin-btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; font-family: var(--font-sans); border: none; transition: opacity 0.15s; }
+.admin-btn--primary { background: var(--admin-text); color: #fff; }
+.admin-btn--primary:hover { opacity: 0.85; }
+.admin-btn--primary:disabled { opacity: 0.5; cursor: not-allowed; }
+.admin-btn--outline { background: none; border: 1.5px solid var(--admin-border); color: var(--admin-text); }
+.admin-btn--outline:hover { background: var(--admin-bg); }
+.admin-stats-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin-bottom: 28px; }
+.admin-stat-card { display: flex; align-items: center; gap: 14px; background: #fff; border: 1px solid var(--admin-border); border-radius: 14px; padding: 18px 20px; color: var(--admin-muted); }
+.admin-stat-card div { display: flex; flex-direction: column; }
+.admin-stat-value { font-size: 22px; font-weight: 800; color: var(--admin-text); }
+.admin-stat-label { font-size: 12px; color: var(--admin-muted); }
+.admin-section { margin-bottom: 32px; }
+.admin-alert--error { background: #FFF0F0; border: 1px solid #FFB0B0; color: #B44040; }
+.admin-alert--success { background: #F0FFF4; border: 1px solid #A3E6B5; color: #2D7A47; }
+.admin-info-box { background: var(--admin-bg); border: 1px solid var(--admin-border); border-radius: 12px; padding: 18px 20px; font-size: 13px; line-height: 1.8; color: var(--admin-text); }
+.admin-info-box code { background: #E8DDD0; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+.admin-info-box p + p { margin-top: 4px; }
+.admin-loading-text, .admin-empty-text { font-size: 14px; color: var(--admin-muted); font-style: italic; padding: 24px 0; }
+.spin { animation: spin-anim 1s linear infinite; }
+@keyframes spin-anim { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+/* Status admin list */
+.status-admin-preview { border-radius: 16px; padding: 24px; text-align: center; margin-bottom: 16px; }
+.status-admin-emoji { font-size: 32px; display: block; margin-bottom: 10px; }
+.status-admin-text { font-size: 17px; line-height: 1.6; margin: 0; }
+.status-admin-ref { font-size: 12px; opacity: 0.7; margin-top: 8px; font-style: italic; }
+.status-admin-meta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; font-size: 11px; margin-top: 14px; opacity: 0.8; }
+.status-admin-list { display: flex; flex-direction: column; gap: 10px; }
+.status-admin-item { display: flex; align-items: center; gap: 14px; background: #fff; border: 1px solid var(--admin-border); border-radius: 12px; padding: 14px 16px; }
+.status-admin-item--inactive { opacity: 0.5; }
+.status-admin-item--expired { border-style: dashed; }
+.status-admin-item-preview { width: 56px; height: 56px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0; font-size: 11px; overflow: hidden; text-align: center; padding: 4px; }
+.status-admin-item-preview p { margin: 0; font-size: 8px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.status-admin-item-info { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--admin-text); }
+.status-admin-category { font-weight: 600; }
+.status-admin-date { color: var(--admin-muted); font-size: 12px; }
+.status-admin-metrics { font-size: 12px; color: var(--admin-muted); }
+.status-admin-badge { font-size: 10px; padding: 2px 8px; border-radius: 6px; font-weight: 600; }
+.status-admin-badge--inactive { background: #E8DDD0; color: var(--admin-muted); }
+.status-admin-badge--expired { background: #FEF9EC; color: #7A5F20; }
+.status-admin-badge--error { background: #FFF0F0; color: #B44040; }
+.status-admin-item-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.status-admin-item-actions button { width: 32px; height: 32px; border-radius: 8px; background: var(--admin-bg); border: 1px solid var(--admin-border); color: var(--admin-muted); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.status-admin-item-actions button:hover { background: #E0D8CE; color: var(--admin-text); }
+.status-admin-delete:hover { background: #FFF0F0 !important; color: #B44040 !important; border-color: #FFB0B0 !important; }
+
 .admin-select-wrap { display: flex; flex-direction: column; gap: 4px; }
 
 .icon-btn-sm {
@@ -1549,9 +1597,22 @@ h1, h2, h3, h4, button { font-family: var(--font-display); }
   display: flex; align-items: center; justify-content: center;
   overflow: hidden; flex-shrink: 0;
   border: 2px solid color-mix(in srgb, var(--sand) 50%, transparent);
+  cursor: pointer; padding: 0;
+  transition: border-color 0.2s;
 }
-.app-chat-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.app-chat-header-info { flex: 1; min-width: 0; }
+.app-chat-avatar--ring-active {
+  border: 2.5px solid #25D366;
+  box-shadow: 0 0 0 1.5px #fff, 0 0 0 3.5px #25D366;
+}
+.app-chat-avatar--ring-viewed {
+  border: 2.5px solid color-mix(in srgb, var(--sand) 80%, transparent);
+}
+.app-chat-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.app-chat-header-info {
+  flex: 1; min-width: 0;
+  background: none; border: none; cursor: pointer;
+  font-family: var(--font-sans); text-align: left; padding: 0;
+}
 .app-chat-name  { font-size: 16px; font-weight: 700; color: var(--brown); }
 .app-chat-status { font-size: 11px; color: var(--cocoa); opacity: 0.8; }
 .app-chat-menu-btn {
@@ -2014,3 +2075,175 @@ h1, h2, h3, h4, button { font-family: var(--font-display); }
 }
 .app-chat-loading span:nth-child(2) { animation-delay: 0.2s; }
 .app-chat-loading span:nth-child(3) { animation-delay: 0.4s; }
+
+/* ── Profile Sheet ────────────────────────────────────────────── */
+.profile-sheet {
+  position: fixed; inset: 0; z-index: 110;
+  background: #fff;
+  display: flex; flex-direction: column;
+  animation: slide-in-right 0.25s ease-out;
+}
+@keyframes slide-in-right {
+  from { transform: translateX(100%); }
+  to   { transform: translateX(0); }
+}
+.profile-sheet-back {
+  position: absolute; top: 16px; left: 16px; z-index: 2;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: color-mix(in srgb, var(--sand) 20%, transparent);
+  border: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--brown);
+}
+.profile-sheet-content {
+  display: flex; flex-direction: column; align-items: center;
+  padding: 80px 32px 32px; gap: 8px;
+}
+.profile-photo-btn {
+  width: 120px; height: 120px; border-radius: 50%;
+  overflow: hidden; border: 3px solid color-mix(in srgb, var(--sand) 50%, transparent);
+  cursor: pointer; background: none; padding: 0;
+  transition: transform 0.2s;
+}
+.profile-photo-btn:hover { transform: scale(1.03); }
+.profile-photo {
+  width: 100%; height: 100%; object-fit: cover;
+}
+.profile-name {
+  font-size: 24px; font-weight: 700; color: var(--brown);
+  font-family: var(--font-display); margin-top: 12px;
+}
+.profile-subtitle {
+  font-size: 15px; color: var(--cocoa); font-style: italic;
+}
+.profile-status-badge {
+  display: flex; align-items: center; gap: 6px;
+  margin-top: 4px; font-size: 13px; color: #25D366; font-weight: 600;
+}
+.profile-online-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #25D366;
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.profile-status-card {
+  margin-top: 24px; width: 100%; max-width: 320px;
+  padding: 20px; border-radius: 16px; border: none;
+  cursor: pointer; text-align: center;
+  transition: transform 0.15s, box-shadow 0.15s;
+  font-family: var(--font-sans);
+}
+.profile-status-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(90,74,63,0.12); }
+.profile-status-emoji { font-size: 28px; display: block; margin-bottom: 8px; }
+.profile-status-text { font-size: 14px; line-height: 1.6; margin: 0; }
+.profile-status-time { font-size: 11px; opacity: 0.7; display: block; margin-top: 8px; }
+
+/* ── Photo Fullscreen ─────────────────────────────────────────── */
+.photo-fullscreen {
+  position: fixed; inset: 0; z-index: 120;
+  background: rgba(0,0,0,0.92);
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  animation: fade-in 0.2s ease-out;
+}
+.photo-fs-close {
+  position: absolute; top: 20px; right: 20px;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: rgba(255,255,255,0.15); border: none;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; color: #fff;
+}
+.photo-fs-img {
+  max-width: 90%; max-height: 85vh;
+  border-radius: 12px; object-fit: contain;
+}
+
+/* ── Status Viewer ────────────────────────────────────────────── */
+.status-viewer {
+  position: fixed; inset: 0; z-index: 130;
+  background: #111;
+  display: flex; flex-direction: column;
+  animation: fade-in 0.2s ease-out;
+  user-select: none;
+}
+.status-viewer-bar {
+  position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  background: rgba(255,255,255,0.2); z-index: 2;
+}
+.status-viewer-bar-fill {
+  height: 100%; background: #fff; border-radius: 2px;
+  transition: width 0.05s linear;
+}
+.status-viewer-header {
+  display: flex; align-items: center; gap: 10px;
+  padding: 16px 16px 12px;
+  position: relative; z-index: 2;
+}
+.status-viewer-close {
+  width: 36px; height: 36px; border-radius: 50%;
+  background: rgba(255,255,255,0.1); border: none;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+}
+.status-viewer-avatar {
+  width: 36px; height: 36px; border-radius: 50%;
+  object-fit: cover; border: 2px solid rgba(255,255,255,0.3);
+}
+.status-viewer-name {
+  font-size: 15px; font-weight: 700; color: #fff;
+  display: block;
+}
+.status-viewer-time {
+  font-size: 11px; color: rgba(255,255,255,0.6);
+  display: block;
+}
+.status-viewer-content {
+  flex: 1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 32px 24px;
+  text-align: center;
+}
+.status-viewer-emoji { font-size: 40px; margin-bottom: 16px; }
+.status-viewer-text {
+  font-size: 20px; line-height: 1.6; max-width: 340px;
+  margin: 0;
+}
+.status-viewer-ref {
+  font-size: 13px; opacity: 0.7; margin-top: 12px;
+  font-style: italic;
+}
+.status-viewer-actions {
+  padding: 16px 20px 32px;
+  position: relative; z-index: 2;
+}
+.status-action-row {
+  display: flex; align-items: center; justify-content: center; gap: 32px;
+}
+.status-action-btn {
+  width: 48px; height: 48px; border-radius: 50%;
+  background: rgba(255,255,255,0.1); border: none;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; transition: background 0.15s, transform 0.15s;
+}
+.status-action-btn:hover { background: rgba(255,255,255,0.2); transform: scale(1.08); }
+.status-action-btn:active { transform: scale(0.95); }
+.status-reply-row {
+  display: flex; align-items: center; gap: 10px;
+}
+.status-reply-input {
+  flex: 1; padding: 12px 16px; border-radius: 24px;
+  background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2);
+  color: #fff; font-size: 14px; font-family: var(--font-sans);
+  outline: none;
+}
+.status-reply-input::placeholder { color: rgba(255,255,255,0.5); }
+.status-reply-send {
+  width: 40px; height: 40px; border-radius: 50%;
+  background: #fff; color: var(--brown); border: none;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+}
+.status-reply-send:disabled { opacity: 0.3; cursor: not-allowed; }

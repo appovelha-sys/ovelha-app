@@ -25,6 +25,7 @@ import { Route as AdminFinanceiroRouteImport } from './routes/admin/financeiro'
 import { Route as AdminIaRouteImport } from './routes/admin/ia'
 import { Route as AdminLaboratorioRouteImport } from './routes/admin/laboratorio'
 import { Route as AdminNotificacoesRouteImport } from './routes/admin/notificacoes'
+import { Route as AdminStatusRouteImport } from './routes/admin/status'
 import { Route as AdminUsuariosRouteImport } from './routes/admin/usuarios'
 import { Route as AdminVersoesRouteImport } from './routes/admin/versoes'
 import { Route as AppIndexRouteImport } from './routes/app/index'
@@ -118,6 +119,11 @@ const AdminNotificacoesRoute = AdminNotificacoesRouteImport.update({
   path: '/notificacoes',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminStatusRoute = AdminStatusRouteImport.update({
+  id: '/status',
+  path: '/status',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminUsuariosRoute = AdminUsuariosRouteImport.update({
   id: '/usuarios',
   path: '/usuarios',
@@ -195,6 +201,7 @@ export interface FileRoutesByFullPath {
   '/admin/ia': typeof AdminIaRoute
   '/admin/laboratorio': typeof AdminLaboratorioRoute
   '/admin/notificacoes': typeof AdminNotificacoesRoute
+  '/admin/status': typeof AdminStatusRoute
   '/admin/usuarios': typeof AdminUsuariosRoute
   '/admin/versoes': typeof AdminVersoesRoute
   '/app/chat': typeof AppChatRoute
@@ -222,6 +229,7 @@ export interface FileRoutesByTo {
   '/admin/ia': typeof AdminIaRoute
   '/admin/laboratorio': typeof AdminLaboratorioRoute
   '/admin/notificacoes': typeof AdminNotificacoesRoute
+  '/admin/status': typeof AdminStatusRoute
   '/admin/usuarios': typeof AdminUsuariosRoute
   '/admin/versoes': typeof AdminVersoesRoute
   '/app/chat': typeof AppChatRoute
@@ -253,6 +261,7 @@ export interface FileRoutesById {
   '/admin/ia': typeof AdminIaRoute
   '/admin/laboratorio': typeof AdminLaboratorioRoute
   '/admin/notificacoes': typeof AdminNotificacoesRoute
+  '/admin/status': typeof AdminStatusRoute
   '/admin/usuarios': typeof AdminUsuariosRoute
   '/admin/versoes': typeof AdminVersoesRoute
   '/app/chat': typeof AppChatRoute
@@ -285,6 +294,7 @@ export interface FileRouteTypes {
     | '/admin/ia'
     | '/admin/laboratorio'
     | '/admin/notificacoes'
+    | '/admin/status'
     | '/admin/usuarios'
     | '/admin/versoes'
     | '/app/chat'
@@ -312,6 +322,7 @@ export interface FileRouteTypes {
     | '/admin/ia'
     | '/admin/laboratorio'
     | '/admin/notificacoes'
+    | '/admin/status'
     | '/admin/usuarios'
     | '/admin/versoes'
     | '/app/chat'
@@ -342,6 +353,7 @@ export interface FileRouteTypes {
     | '/admin/ia'
     | '/admin/laboratorio'
     | '/admin/notificacoes'
+    | '/admin/status'
     | '/admin/usuarios'
     | '/admin/versoes'
     | '/app/chat'
@@ -478,6 +490,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminNotificacoesRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/status': {
+      id: '/admin/status'
+      path: '/status'
+      fullPath: '/admin/status'
+      preLoaderRoute: typeof AdminStatusRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/usuarios': {
       id: '/admin/usuarios'
       path: '/usuarios'
@@ -577,6 +596,7 @@ interface AdminRouteChildren {
   AdminIaRoute: typeof AdminIaRoute
   AdminLaboratorioRoute: typeof AdminLaboratorioRoute
   AdminNotificacoesRoute: typeof AdminNotificacoesRoute
+  AdminStatusRoute: typeof AdminStatusRoute
   AdminUsuariosRoute: typeof AdminUsuariosRoute
   AdminVersoesRoute: typeof AdminVersoesRoute
   AdminIndexRoute: typeof AdminIndexRoute
@@ -594,6 +614,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminIaRoute: AdminIaRoute,
   AdminLaboratorioRoute: AdminLaboratorioRoute,
   AdminNotificacoesRoute: AdminNotificacoesRoute,
+  AdminStatusRoute: AdminStatusRoute,
   AdminUsuariosRoute: AdminUsuariosRoute,
   AdminVersoesRoute: AdminVersoesRoute,
   AdminIndexRoute: AdminIndexRoute,
