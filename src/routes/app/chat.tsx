@@ -51,34 +51,85 @@ type StatusData = {
    SUPABASE HELPERS
    ═══════════════════════════════════════════════════════════════ */
 
+const LS_KEY = "ovelha-chat-history";
+const LS_MAX = 200;
+
+function saveToLS(msgs: Msg[]) {
+  try {
+    const slim = msgs.slice(-LS_MAX).map(m => ({
+      role: m.role, content: m.content, created_at: m.created_at, favorited: m.favorited,
+    }));
+    localStorage.setItem(LS_KEY, JSON.stringify(slim));
+  } catch {}
+}
+
+function loadFromLS(): Msg[] {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return [];
+    return (JSON.parse(raw) as Msg[]).map(m => ({
+      role: m.role, content: m.content, created_at: m.created_at, favorited: m.favorited ?? false,
+    }));
+  } catch { return []; }
+}
+
 async function getUserId(): Promise<string | null> {
-  const { data } = await supabase.auth.getSession();
-  return data.session?.user.id ?? null;
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (error) console.error("[ovelha] getSession error:", error.message);
+    const uid = data.session?.user.id ?? null;
+    console.log("[ovelha] userId:", uid ? uid.slice(0, 8) + "…" : "null");
+    return uid;
+  } catch (e) {
+    console.error("[ovelha] getSession crash:", e);
+    return null;
+  }
 }
 
 async function loadHistory(userId: string): Promise<Msg[]> {
-  const { data } = await supabase
-    .from("conversations")
-    .select("id, role, content, created_at, favorited")
-    .eq("user_id", userId)
-    .order("created_at", { ascending: true })
-    .limit(100);
-  return (data as SupabaseMsg[] ?? []).map(r => ({
-    id: r.id,
-    role: r.role as "user" | "ai",
-    content: r.content,
-    created_at: r.created_at,
-    favorited: r.favorited ?? false,
-  }));
+  try {
+    const { data, error } = await supabase
+      .from("conversations")
+      .select("id, role, content, created_at, favorited")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true })
+      .limit(200);
+    if (error) {
+      console.error("[ovelha] loadHistory error:", error.message);
+      return loadFromLS();
+    }
+    console.log("[ovelha] loaded", data?.length ?? 0, "messages from Supabase");
+    const msgs = (data as SupabaseMsg[] ?? []).map(r => ({
+      id: r.id,
+      role: r.role as "user" | "ai",
+      content: r.content,
+      created_at: r.created_at,
+      favorited: r.favorited ?? false,
+    }));
+    saveToLS(msgs);
+    return msgs;
+  } catch (e) {
+    console.error("[ovelha] loadHistory crash:", e);
+    return loadFromLS();
+  }
 }
 
-async function saveMsg(userId: string, role: "user" | "ai", content: string): Promise<string | null> {
-  const { data } = await supabase
-    .from("conversations")
-    .insert({ user_id: userId, role, content })
-    .select("id")
-    .single();
-  return data?.id ?? null;
+async function saveMsg(userId: string, role: "user" | "ai", content: string): Promise<{ id: string | null; created_at: string | null }> {
+  try {
+    const { data, error } = await supabase
+      .from("conversations")
+      .insert({ user_id: userId, role, content })
+      .select("id, created_at")
+      .single();
+    if (error) {
+      console.error("[ovelha] saveMsg error:", error.message);
+      return { id: null, created_at: null };
+    }
+    return { id: data?.id ?? null, created_at: data?.created_at ?? null };
+  } catch (e) {
+    console.error("[ovelha] saveMsg crash:", e);
+    return { id: null, created_at: null };
+  }
 }
 
 async function toggleFavorite(msgId: string, val: boolean) {
@@ -676,6 +727,12 @@ function ChatScreen() {
       if (uid) {
         const hist = await loadHistory(uid);
         setMsgs(hist);
+      } else {
+        const local = loadFromLS();
+        if (local.length > 0) {
+          console.log("[ovelha] loaded", local.length, "messages from localStorage (not logged in)");
+          setMsgs(local);
+        }
       }
       const st = await fetchActiveStatus();
       setActiveStatus(st);
@@ -736,30 +793,37 @@ function ChatScreen() {
     setShowEmoji(false);
     if (textareaRef.current) textareaRef.current.style.height = "auto";
 
-    const userMsg: Msg = { role: "user", content, created_at: new Date().toISOString() };
-    setMsgs(m => [...m, userMsg]);
+    const now = new Date().toISOString();
+    const userMsg: Msg = { role: "user", content, created_at: now };
+    setMsgs(prev => { const next = [...prev, userMsg]; saveToLS(next); return next; });
     setTyping(true);
 
     if (userId) {
-      const id = await saveMsg(userId, "user", content);
-      if (id) userMsg.id = id;
+      const { id, created_at } = await saveMsg(userId, "user", content);
+      if (id) {
+        userMsg.id = id;
+        if (created_at) userMsg.created_at = created_at;
+        setMsgs(prev => { const copy = [...prev]; const idx = copy.length - 1; if (idx >= 0 && copy[idx].role === "user" && copy[idx].content === content) copy[idx] = { ...copy[idx], id, created_at: created_at ?? now }; return copy; });
+      }
     }
 
     try {
       const allMsgs = [...msgs, userMsg];
       const aiText = await callAI(content, allMsgs);
-      const aiMsg: Msg = { role: "ai", content: aiText, created_at: new Date().toISOString() };
+      const aiNow = new Date().toISOString();
+      const aiMsg: Msg = { role: "ai", content: aiText, created_at: aiNow };
       if (userId) {
-        const id = await saveMsg(userId, "ai", aiText);
-        if (id) aiMsg.id = id;
+        const { id, created_at } = await saveMsg(userId, "ai", aiText);
+        if (id) { aiMsg.id = id; if (created_at) aiMsg.created_at = created_at; }
       }
-      setMsgs(m => [...m, aiMsg]);
+      setMsgs(prev => { const next = [...prev, aiMsg]; saveToLS(next); return next; });
       if (ttsAutoPlay) {
         speakText(aiText, ttsRate, () => setPlayingTTS(null));
         setPlayingTTS("auto");
       }
     } catch {
-      setMsgs(m => [...m, { role: "ai", content: "Ops, tive um problema técnico. Tente de novo daqui a pouco 🙏", created_at: new Date().toISOString() }]);
+      const errMsg: Msg = { role: "ai", content: "Ops, tive um problema técnico. Tente de novo daqui a pouco 🙏", created_at: new Date().toISOString() };
+      setMsgs(prev => { const next = [...prev, errMsg]; saveToLS(next); return next; });
     } finally {
       setTyping(false);
     }
@@ -798,7 +862,7 @@ function ChatScreen() {
 
   function handleFavorite(msg: Msg, index: number) {
     const v = !msg.favorited;
-    setMsgs(m => { const c = [...m]; c[index] = { ...c[index], favorited: v }; return c; });
+    setMsgs(m => { const c = [...m]; c[index] = { ...c[index], favorited: v }; saveToLS(c); return c; });
     if (msg.id) toggleFavorite(msg.id, v);
   }
 
@@ -810,7 +874,7 @@ function ChatScreen() {
 
   function handleMenuAction(action: string) {
     switch (action) {
-      case "new": if (msgs.length > 0 && confirm("Iniciar uma nova conversa?")) setMsgs([]); break;
+      case "new": if (msgs.length > 0 && confirm("Iniciar uma nova conversa?")) { setMsgs([]); try { localStorage.removeItem(LS_KEY); } catch {} } break;
       case "favorites": setShowFavorites(true); break;
       case "search": setShowSearch(true); break;
       case "voice": setShowVoice(true); break;
@@ -820,6 +884,7 @@ function ChatScreen() {
         if (msgs.length > 0 && confirm("Excluir toda a conversa? Essa ação não pode ser desfeita.")) {
           if (userId) supabase.from("conversations").delete().eq("user_id", userId).then(() => {});
           setMsgs([]);
+          try { localStorage.removeItem(LS_KEY); } catch {}
         }
         break;
     }
