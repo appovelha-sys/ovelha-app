@@ -19,6 +19,17 @@ const CORS = {
   "Content-Type": "application/json",
 };
 
+function formatParagraphs(text: string): string {
+  if (text.includes("\n\n")) return text.trim();
+  const sentences = text.match(/[^.!?…]+[.!?…]+["'🙏❤️🤎😊🥰💚💛]*\s*/g);
+  if (!sentences || sentences.length <= 3) return text.trim();
+  const paragraphs: string[] = [];
+  for (let i = 0; i < sentences.length; i += 3) {
+    paragraphs.push(sentences.slice(i, i + 3).join("").trim());
+  }
+  return paragraphs.join("\n\n");
+}
+
 export const onRequestOptions: PagesFunction = async () =>
   new Response(null, { headers: CORS });
 
@@ -91,7 +102,8 @@ REGRA ABSOLUTA SOBRE SUA NATUREZA:
     ];
 
     const ai = await context.env.AI.run(MODEL, { messages, max_tokens: 512 });
-    const response = ai?.response ?? "Não consegui processar sua mensagem. Tente novamente.";
+    const raw = ai?.response ?? "Não consegui processar sua mensagem. Tente novamente.";
+    const response = formatParagraphs(raw);
 
     return new Response(JSON.stringify({ response }), { headers: CORS });
 
