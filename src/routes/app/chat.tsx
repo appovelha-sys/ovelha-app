@@ -970,7 +970,7 @@ function ChatScreen() {
                   onClick={(e) => { e.stopPropagation(); setActiveActions(activeActions === mk ? null : mk); }}>
                   {m.role === "ai" && <div className="app-chat-ai-avatar"><img src={jesusOvelha} alt="" /></div>}
                   <div className="app-chat-bubble-wrap">
-                    <div className="app-chat-bubble" style={{ fontSize: textSize }}>{m.content}</div>
+                    <div className="app-chat-bubble" style={{ fontSize: textSize }}>{m.content.split(/\n\n+/).map((p, j) => <p key={j} style={{ margin: j > 0 ? "8px 0 0" : 0 }}>{p.split("\n").reduce<ReactNode[]>((acc, line, k) => k === 0 ? [line] : [...acc, <br key={k} />, line], [])}</p>)}</div>
                     {m.reaction && <span className="app-chat-reaction">{m.reaction}</span>}
                     <div className="app-chat-msg-meta">
                       <span className="app-chat-msg-time">{formatTime(m.created_at)}</span>

@@ -1738,9 +1738,14 @@ h1, h2, h3, h4, button { font-family: var(--font-display); }
   border-radius: 18px;
   font-size: 14px;
   line-height: 1.65;
-  white-space: pre-wrap;
   word-break: break-word;
   max-width: 100%;
+}
+.app-chat-bubble p {
+  margin: 0;
+}
+.app-chat-bubble p + p {
+  margin-top: 10px;
 }
 .app-chat-msg--ai .app-chat-bubble {
   background: #fff;
