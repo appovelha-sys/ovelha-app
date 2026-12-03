@@ -5,7 +5,7 @@ interface Env {
   STATUS_SECRET?: string;
 }
 
-const MODEL = "@cf/meta/llama-3.1-8b-instruct";
+const MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
