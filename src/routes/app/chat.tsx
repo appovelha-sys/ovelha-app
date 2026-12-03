@@ -23,6 +23,7 @@ type Msg = {
   content: string;
   created_at?: string;
   favorited?: boolean;
+  reaction?: string;
   status_preview?: StatusData | null;
 };
 
@@ -900,14 +901,22 @@ function ChatScreen() {
     e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
   }
 
+  function handleReaction(index: number, emoji: string) {
+    setMsgs(m => {
+      const c = [...m];
+      c[index] = { ...c[index], reaction: c[index].reaction === emoji ? undefined : emoji };
+      saveToLS(c);
+      return c;
+    });
+    setActiveActions(null);
+  }
+
   function getActions(msg: Msg, index: number): MsgAction[] {
     const a: MsgAction[] = [];
-    if (msg.role === "ai") a.push({ icon: playingTTS === (msg.id ?? `m${index}`) ? <VolumeX size={15} /> : <Volume2 size={15} />, label: playingTTS === (msg.id ?? `m${index}`) ? "Parar leitura" : "Ouvir resposta", action: () => handleTTS(msg.id ?? `m${index}`, msg.content) });
+    a.push({ icon: <Smile size={15} />, label: "Reagir", action: () => setActiveActions(`react-${msg.id ?? `m${index}`}`) });
     a.push({ icon: copiedId === msg.id ? <Check size={15} /> : <Copy size={15} />, label: copiedId === msg.id ? "Copiado!" : "Copiar", action: () => handleCopy(msg) });
     a.push({ icon: <Share2 size={15} />, label: "Compartilhar", action: () => shareText(msg.content) });
-    a.push({ icon: <Heart size={15} fill={msg.favorited ? "var(--cocoa)" : "none"} />, label: msg.favorited ? "Remover dos favoritos" : "Mensagem do coração", action: () => handleFavorite(msg, index) });
-    if (msg.role === "ai") a.push({ icon: <RefreshCw size={15} />, label: "Regenerar resposta", action: () => regenerate(index) });
-    if (msg.role === "ai") a.push({ icon: <Flag size={15} />, label: "Reportar resposta", action: () => alert("Obrigado pelo feedback! Vamos analisar essa resposta."), danger: true });
+    a.push({ icon: <Heart size={15} fill={msg.favorited ? "var(--cocoa)" : "none"} />, label: msg.favorited ? "Remover dos favoritos" : "Favoritar", action: () => handleFavorite(msg, index) });
     return a;
   }
 
@@ -962,10 +971,18 @@ function ChatScreen() {
                   {m.role === "ai" && <div className="app-chat-ai-avatar"><img src={jesusOvelha} alt="" /></div>}
                   <div className="app-chat-bubble-wrap">
                     <div className="app-chat-bubble" style={{ fontSize: textSize }}>{m.content}</div>
+                    {m.reaction && <span className="app-chat-reaction">{m.reaction}</span>}
                     <div className="app-chat-msg-meta">
                       <span className="app-chat-msg-time">{formatTime(m.created_at)}</span>
                       {m.favorited && <Heart size={10} fill="var(--cocoa)" color="var(--cocoa)" />}
                     </div>
+                    {activeActions === `react-${mk}` && (
+                      <div className="app-chat-react-picker" onClick={e => e.stopPropagation()}>
+                        {["🤎", "🙏", "❤️", "😂", "😢", "✨"].map(em => (
+                          <button key={em} className={`app-chat-react-btn${m.reaction === em ? " app-chat-react-btn--active" : ""}`} onClick={() => handleReaction(i, em)}>{em}</button>
+                        ))}
+                      </div>
+                    )}
                     {activeActions === mk && <MessageActions actions={getActions(m, i)} onClose={() => setActiveActions(null)} />}
                   </div>
                 </div>
