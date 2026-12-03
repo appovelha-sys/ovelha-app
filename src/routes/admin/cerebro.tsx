@@ -591,16 +591,28 @@ function FundamentosModule() {
   // Debounce ref para sync de assuntos
   const subjectSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Carrega dados do Supabase na entrada
+  // Carrega dados do Supabase + merge com INITIAL_VERSES
   useEffect(() => {
     (async () => {
       setLoading(true);
-      const [{ data: dbEntries }, { data: dbSubjects }] = await Promise.all([
+      const [{ data: dbEntries, error: entriesErr }, { data: dbSubjects }] = await Promise.all([
         supabase.from("brain_entries").select("*").order("updated_at", { ascending: true }),
         supabase.from("brain_subjects").select("*").order("label", { ascending: true }),
       ]);
-      const loadedEntries = (dbEntries as BibleEntry[] ?? []);
-      setEntries(loadedEntries.length > 0 ? loadedEntries : INITIAL_VERSES);
+      if (entriesErr) console.error("[cerebro] load entries error:", entriesErr.message);
+      const loaded = (dbEntries as BibleEntry[] ?? []);
+      const dbIds = new Set(loaded.map(e => e.id));
+      const missing = INITIAL_VERSES.filter(v => !dbIds.has(v.id));
+      const merged = [...loaded, ...missing];
+      setEntries(merged);
+      if (missing.length > 0) {
+        console.log("[cerebro] syncing", missing.length, "initial verses to Supabase");
+        for (let i = 0; i < missing.length; i += 50) {
+          const batch = missing.slice(i, i + 50);
+          const { error } = await supabase.from("brain_entries").upsert(batch, { onConflict: "id" });
+          if (error) console.error("[cerebro] seed batch error:", error.message);
+        }
+      }
       setSubjects((dbSubjects as Subject[] ?? []).map(s => ({
         ...s,
         tags: (s.tags as unknown as string[]) ?? [],
