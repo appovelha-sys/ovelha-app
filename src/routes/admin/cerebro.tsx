@@ -1191,6 +1191,13 @@ function MarkdownDocEditor({ pillarId, title, description }: { pillarId: string;
   const publishedTokens = estimateTokens(published ?? "");
   const isDirty = draft !== (published ?? "");
 
+  async function ensureSession() {
+    const { data } = await supabase.auth.getSession();
+    if (!data.session) {
+      await supabase.auth.refreshSession();
+    }
+  }
+
   function handleDraftChange(value: string) {
     setDraft(value);
     saveDraftToLS(value);
@@ -1198,11 +1205,12 @@ function MarkdownDocEditor({ pillarId, title, description }: { pillarId: string;
     setSaveError(null);
     if (draftTimer.current) clearTimeout(draftTimer.current);
     draftTimer.current = setTimeout(async () => {
+      await ensureSession();
       const { error } = await supabase.from("brain_pillars").upsert({ id: pillarId, draft: value }, { onConflict: "id" });
       if (error) {
-        console.error("[cerebro] save draft error:", error.message);
+        console.error("[cerebro] save draft error:", error.message, error.code, error.details);
         setSaveStatus("error");
-        setSaveError("Erro ao salvar rascunho — verifique se está logado como admin");
+        setSaveError(`Erro ao salvar: ${error.message}`);
       } else {
         setSaveStatus("saved");
         setTimeout(() => setSaveStatus("idle"), 2000);
@@ -1212,14 +1220,15 @@ function MarkdownDocEditor({ pillarId, title, description }: { pillarId: string;
 
   async function publish() {
     if (!draft.trim()) return;
+    await ensureSession();
     const now = new Date().toISOString();
     const { error } = await supabase.from("brain_pillars").upsert(
       { id: pillarId, draft, published: draft, published_at: now },
       { onConflict: "id" }
     );
     if (error) {
-      console.error("[cerebro] publish error:", error.message);
-      setSaveError("Erro ao publicar — verifique se está logado como admin. Seus dados estão salvos localmente.");
+      console.error("[cerebro] publish error:", error.message, error.code, error.details);
+      setSaveError(`Erro ao publicar: ${error.message}`);
       saveDraftToLS(draft);
       return;
     }
