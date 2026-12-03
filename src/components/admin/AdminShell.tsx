@@ -1,10 +1,11 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   LayoutDashboard, Brain, BookOpen, FlaskConical, Users, MessageSquare,
   CircleDot, CreditCard, DollarSign, Bell, Bot, BarChart2, History, Settings,
   ChevronLeft, ChevronRight, LogOut, Menu, X,
 } from "lucide-react";
+import { supabase } from "@/lib/supabase";
 
 const NAV = [
   { to: "/admin/dashboard",      icon: LayoutDashboard, label: "Dashboard"           },
@@ -31,7 +32,17 @@ export function AdminShell({ children }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  function logout() {
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      if (!data.session || data.session.user.email !== "appovelha@gmail.com") {
+        sessionStorage.removeItem("admin_auth");
+        navigate({ to: "/admin" });
+      }
+    });
+  }, [navigate]);
+
+  async function logout() {
+    await supabase.auth.signOut();
     sessionStorage.removeItem("admin_auth");
     navigate({ to: "/admin" });
   }

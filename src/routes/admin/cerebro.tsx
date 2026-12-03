@@ -1137,16 +1137,51 @@ function MarkdownDocEditor({ pillarId, title, description }: { pillarId: string;
   const [published, setPublished] = useState<string | null>(null);
   const [publishedAt, setPublishedAt] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const lsKey = `ovelha_pillar_${pillarId}`;
+
+  function saveDraftToLS(value: string) {
+    try { localStorage.setItem(lsKey, JSON.stringify({ draft: value, ts: Date.now() })); } catch {}
+  }
+
+  function loadDraftFromLS(): string | null {
+    try {
+      const raw = localStorage.getItem(lsKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed.draft ?? null;
+    } catch { return null; }
+  }
 
   useEffect(() => {
     setLoaded(false);
+    setSaveStatus("idle");
+    setSaveError(null);
     supabase.from("brain_pillars").select("draft,published,published_at").eq("id", pillarId).maybeSingle()
-      .then(({ data }) => {
-        if (data) {
-          setDraft(data.draft ?? "");
+      .then(({ data, error }) => {
+        if (error) {
+          console.error("[cerebro] load error:", error.message);
+          const lsDraft = loadDraftFromLS();
+          if (lsDraft) {
+            setDraft(lsDraft);
+            setSaveError("Dados carregados do backup local (erro ao conectar ao servidor)");
+          }
+        } else if (data) {
+          const lsDraft = loadDraftFromLS();
+          if (lsDraft && (!data.draft || lsDraft.length > data.draft.length)) {
+            setDraft(lsDraft);
+            setSaveError("Draft local mais recente recuperado — clique Publicar para salvar");
+          } else {
+            setDraft(data.draft ?? "");
+          }
           setPublished(data.published ?? null);
           setPublishedAt(data.published_at ?? null);
+        } else {
+          const lsDraft = loadDraftFromLS();
+          if (lsDraft) setDraft(lsDraft);
         }
         setLoaded(true);
       });
@@ -1158,21 +1193,41 @@ function MarkdownDocEditor({ pillarId, title, description }: { pillarId: string;
 
   function handleDraftChange(value: string) {
     setDraft(value);
+    saveDraftToLS(value);
+    setSaveStatus("saving");
+    setSaveError(null);
     if (draftTimer.current) clearTimeout(draftTimer.current);
-    draftTimer.current = setTimeout(() => {
-      supabase.from("brain_pillars").upsert({ id: pillarId, draft: value }, { onConflict: "id" });
+    draftTimer.current = setTimeout(async () => {
+      const { error } = await supabase.from("brain_pillars").upsert({ id: pillarId, draft: value }, { onConflict: "id" });
+      if (error) {
+        console.error("[cerebro] save draft error:", error.message);
+        setSaveStatus("error");
+        setSaveError("Erro ao salvar rascunho — verifique se está logado como admin");
+      } else {
+        setSaveStatus("saved");
+        setTimeout(() => setSaveStatus("idle"), 2000);
+      }
     }, 1000);
   }
 
   async function publish() {
     if (!draft.trim()) return;
     const now = new Date().toISOString();
-    setPublished(draft);
-    setPublishedAt(now);
-    await supabase.from("brain_pillars").upsert(
+    const { error } = await supabase.from("brain_pillars").upsert(
       { id: pillarId, draft, published: draft, published_at: now },
       { onConflict: "id" }
     );
+    if (error) {
+      console.error("[cerebro] publish error:", error.message);
+      setSaveError("Erro ao publicar — verifique se está logado como admin. Seus dados estão salvos localmente.");
+      saveDraftToLS(draft);
+      return;
+    }
+    setPublished(draft);
+    setPublishedAt(now);
+    setSaveError(null);
+    setSaveStatus("saved");
+    saveDraftToLS(draft);
   }
 
   if (!loaded) return (
@@ -1206,16 +1261,18 @@ function MarkdownDocEditor({ pillarId, title, description }: { pillarId: string;
         value={draft}
         onChange={e => handleDraftChange(e.target.value)}
       />
+      {saveError && (
+        <div className="admin-alert admin-alert--error" style={{ marginTop: 8, fontSize: 12 }}>
+          {saveError}
+        </div>
+      )}
       <div className="cerebro-form-actions" style={{ marginTop: 12 }}>
-        <div style={{ fontSize: 12, color: isDirty ? "#b45309" : "var(--admin-muted)" }}>
-          {isDirty ? "⚠ Alterações não publicadas" : "✓ Em sincronia com produção"}
+        <div style={{ fontSize: 12, color: saveStatus === "error" ? "#dc2626" : saveStatus === "saving" ? "#d97706" : isDirty ? "#b45309" : "var(--admin-muted)" }}>
+          {saveStatus === "saving" ? "💾 Salvando..." : saveStatus === "saved" ? "✓ Salvo" : saveStatus === "error" ? "✗ Erro ao salvar (backup local OK)" : isDirty ? "⚠ Alterações não publicadas" : "✓ Em sincronia com produção"}
         </div>
         <button className="admin-btn-primary" onClick={publish} disabled={!draft.trim() || !isDirty}>
           <Send size={14} /> Publicar
         </button>
-      </div>
-      <div className="admin-alert admin-alert--info" style={{ marginTop: 16, fontSize: 12 }}>
-        <Zap size={13} /> Brain Engine: após publicar, o contexto permanente será recompilado. Integre o banco de dados para persistência real.
       </div>
     </div>
   );
