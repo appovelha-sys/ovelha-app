@@ -81,9 +81,10 @@ Nunca invente versículos. Use apenas os do seu cérebro.\n\n`;
 
     return new Response(JSON.stringify({ response }), { headers: CORS });
 
-  } catch (err) {
-    console.error("[chat] erro:", err);
-    return new Response(JSON.stringify({ error: "Erro interno" }), {
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[chat] erro:", msg);
+    return new Response(JSON.stringify({ error: "Erro interno", detail: msg }), {
       status: 500, headers: CORS,
     });
   }
