@@ -10,7 +10,7 @@ interface ChatRequest {
   test_mode?: boolean;
 }
 
-const MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8";
+const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
