@@ -682,6 +682,8 @@ function StatusViewer({ status, userId, onClose, onReply }: {
 
 function ChatScreen() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  const msgsRef = useRef<Msg[]>([]);
+  msgsRef.current = msgs;
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
@@ -714,6 +716,8 @@ function ChatScreen() {
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingUserMsgs = useRef<string[]>([]);
 
   const scrollToBottom = useCallback(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -788,7 +792,7 @@ function ChatScreen() {
   /* ── Send message ── */
   async function send(text?: string) {
     const content = (text ?? input).trim();
-    if (!content || typing) return;
+    if (!content) return;
 
     setInput("");
     setShowEmoji(false);
@@ -797,20 +801,32 @@ function ChatScreen() {
     const now = new Date().toISOString();
     const userMsg: Msg = { role: "user", content, created_at: now };
     setMsgs(prev => { const next = [...prev, userMsg]; saveToLS(next); return next; });
-    setTyping(true);
 
     if (userId) {
       const { id, created_at } = await saveMsg(userId, "user", content);
       if (id) {
         userMsg.id = id;
         if (created_at) userMsg.created_at = created_at;
-        setMsgs(prev => { const copy = [...prev]; const idx = copy.length - 1; if (idx >= 0 && copy[idx].role === "user" && copy[idx].content === content) copy[idx] = { ...copy[idx], id, created_at: created_at ?? now }; return copy; });
+        setMsgs(prev => prev.map(m => m.role === "user" && m.content === content && !m.id ? { ...m, id, created_at: created_at ?? now } : m));
       }
     }
 
+    pendingUserMsgs.current.push(content);
+    if (replyTimerRef.current) clearTimeout(replyTimerRef.current);
+    replyTimerRef.current = setTimeout(() => triggerAIReply(), 10000);
+  }
+
+  async function triggerAIReply() {
+    replyTimerRef.current = null;
+    const batch = pendingUserMsgs.current.splice(0);
+    if (batch.length === 0) return;
+
+    const combined = batch.join("\n");
+    setTyping(true);
+
     try {
-      const allMsgs = [...msgs, userMsg];
-      const aiText = await callAI(content, allMsgs);
+      const allMsgs = [...msgsRef.current];
+      const aiText = await callAI(combined, allMsgs);
       const parts = aiText.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
       const bubbles = parts.length > 1 ? parts : [aiText];
 
@@ -822,8 +838,7 @@ function ChatScreen() {
         const bNow = new Date().toISOString();
         const aiMsg: Msg = { role: "ai", content: bubbles[b], created_at: bNow };
         if (userId) {
-          const fullText = b === 0 ? aiText : bubbles[b];
-          const { id, created_at } = await saveMsg(userId, "ai", fullText);
+          const { id, created_at } = await saveMsg(userId, "ai", bubbles[b]);
           if (id) { aiMsg.id = id; if (created_at) aiMsg.created_at = created_at; }
         }
         setMsgs(prev => { const next = [...prev, aiMsg]; saveToLS(next); return next; });
