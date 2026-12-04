@@ -811,16 +811,22 @@ function ChatScreen() {
     try {
       const allMsgs = [...msgs, userMsg];
       const aiText = await callAI(content, allMsgs);
-      const aiNow = new Date().toISOString();
-      const aiMsg: Msg = { role: "ai", content: aiText, created_at: aiNow };
-      if (userId) {
-        const { id, created_at } = await saveMsg(userId, "ai", aiText);
-        if (id) { aiMsg.id = id; if (created_at) aiMsg.created_at = created_at; }
-      }
-      setMsgs(prev => { const next = [...prev, aiMsg]; saveToLS(next); return next; });
-      if (ttsAutoPlay) {
-        speakText(aiText, ttsRate, () => setPlayingTTS(null));
-        setPlayingTTS("auto");
+      const parts = aiText.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
+      const bubbles = parts.length > 1 ? parts : [aiText];
+
+      for (let b = 0; b < bubbles.length; b++) {
+        if (b > 0) {
+          setTyping(true);
+          await new Promise(r => setTimeout(r, 600 + Math.random() * 800));
+        }
+        const bNow = new Date().toISOString();
+        const aiMsg: Msg = { role: "ai", content: bubbles[b], created_at: bNow };
+        if (userId) {
+          const fullText = b === 0 ? aiText : bubbles[b];
+          const { id, created_at } = await saveMsg(userId, "ai", fullText);
+          if (id) { aiMsg.id = id; if (created_at) aiMsg.created_at = created_at; }
+        }
+        setMsgs(prev => { const next = [...prev, aiMsg]; saveToLS(next); return next; });
       }
     } catch {
       const errMsg: Msg = { role: "ai", content: "Ops, tive um problema técnico. Tente de novo daqui a pouco 🙏", created_at: new Date().toISOString() };
